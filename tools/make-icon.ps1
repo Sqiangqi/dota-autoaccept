@@ -1,10 +1,11 @@
-# Draws the app icon (assets\app.ico) and the header picture (assets\header.png).
-# Look: a dark-red Dota-style tile with the green ACCEPT button and a check mark on it.
+# Draws the app icon (assets\app.ico).
+# Look: the Dota 2 logo (assets\dota-logo.png) with a green check-mark badge for "accept".
 param([string]$Root = (Split-Path -Parent $PSScriptRoot))
 
 Add-Type -AssemblyName System.Drawing
 $assets = Join-Path $Root 'assets'
 New-Item -ItemType Directory -Force $assets | Out-Null
+$script:logo = [System.Drawing.Image]::FromFile((Join-Path $assets 'dota-logo.png'))
 
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -24,33 +25,23 @@ function Draw-Icon([int]$s) {
     $g.PixelOffsetMode = 'HighQuality'
     $g.Clear([System.Drawing.Color]::Transparent)
     $k = $s / 256.0
+    $g.InterpolationMode = 'HighQualityBicubic'
 
-    # Red tile
-    $tile = New-RoundRect (6*$k) (6*$k) (244*$k) (244*$k) (40*$k)
-    $rect = New-Object System.Drawing.RectangleF (6*$k), (6*$k), (244*$k), (244*$k)
-    $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, ([System.Drawing.Color]::FromArgb(255, 0xD0, 0x3A, 0x1A)), ([System.Drawing.Color]::FromArgb(255, 0x5A, 0x0E, 0x08)), 60
-    $g.FillPath($grad, $tile)
-    if ($s -ge 32) {
-        $edge = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0x2A, 0x06, 0x04)), ([Math]::Max(1, 6*$k))
-        $g.DrawPath($edge, $tile)
-    }
+    # Dota 2 logo as the background
+    $g.DrawImage($script:logo, (2*$k), (2*$k), (252*$k), (252*$k))
 
-    # Green ACCEPT button
-    $bx = 26*$k; $by = 78*$k; $bw = 204*$k; $bh = 100*$k
-    $btn = New-RoundRect $bx $by $bw $bh (14*$k)
-    $brect = New-Object System.Drawing.RectangleF $bx, $by, $bw, $bh
-    $bgrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush $brect, ([System.Drawing.Color]::FromArgb(255, 0x5E, 0x96, 0x7A)), ([System.Drawing.Color]::FromArgb(255, 0x2E, 0x48, 0x3F)), 90
-    $g.FillPath($bgrad, $btn)
-    $bpen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0x9C, 0xC9, 0xAE)), ([Math]::Max(1, 5*$k))
-    $g.DrawPath($bpen, $btn)
-
-    # White check mark
-    $cpen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0xF2, 0xF0, 0xE6)), ([Math]::Max(2, 22*$k))
+    # Green "accept" badge with a white check mark, bottom-right
+    $cx = 182*$k; $cy = 182*$k; $r = 64*$k
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0x1E, 0x24, 0x2B))), ($cx - $r - 6*$k), ($cy - $r - 6*$k), (2*$r + 12*$k), (2*$r + 12*$k))
+    $brect = New-Object System.Drawing.RectangleF ($cx - $r), ($cy - $r), (2*$r), (2*$r)
+    $bgrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush $brect, ([System.Drawing.Color]::FromArgb(255, 0x6B, 0xE0, 0x5A)), ([System.Drawing.Color]::FromArgb(255, 0x22, 0x8B, 0x2E)), 90
+    $g.FillEllipse($bgrad, $brect)
+    $cpen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), ([Math]::Max(2, 18*$k))
     $cpen.StartCap = 'Round'; $cpen.EndCap = 'Round'; $cpen.LineJoin = 'Round'
     $pts = [System.Drawing.PointF[]]@(
-        (New-Object System.Drawing.PointF (88*$k), (128*$k)),
-        (New-Object System.Drawing.PointF (116*$k), (154*$k)),
-        (New-Object System.Drawing.PointF (170*$k), (100*$k)))
+        (New-Object System.Drawing.PointF ($cx - 32*$k), ($cy + 2*$k)),
+        (New-Object System.Drawing.PointF ($cx - 8*$k), ($cy + 26*$k)),
+        (New-Object System.Drawing.PointF ($cx + 32*$k), ($cy - 24*$k)))
     $g.DrawLines($cpen, $pts)
 
     $g.Dispose()
@@ -63,7 +54,6 @@ $frames = foreach ($s in $sizes) {
     $bmp = Draw-Icon $s
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    if ($s -eq 256) { $bmp.Save((Join-Path $assets 'icon-256.png'), [System.Drawing.Imaging.ImageFormat]::Png) }
     $bmp.Dispose()
     , @($s, $ms.ToArray())
 }

@@ -12,8 +12,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
-using System.Media;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,13 +24,306 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Dota Auto Accept")]
 [assembly: System.Reflection.AssemblyProduct("Dota Auto Accept")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyCompany("小象最牛逼")]
+[assembly: System.Reflection.AssemblyCopyright("作者 小象最牛逼")]
 
 namespace DotaAutoAccept
 {
+    // The whole window, drawn by hand: header, gold author box, the accept bar
+    // (status + on/off switch, Dota's ACCEPT-bar look) and the bottom row.
+    class Canvas : Control
+    {
+        static readonly Color Bg = Color.FromArgb(13, 14, 15);
+        static readonly Color Text1 = Color.FromArgb(236, 236, 232);
+        static readonly Color Text2 = Color.FromArgb(140, 143, 140);
+        static readonly Color Live = Color.FromArgb(108, 214, 150);
+        static readonly Color Warn = Color.FromArgb(230, 160, 70);
+        static readonly RectangleF Bar = new RectangleF(20, 130, 380, 84);
+        static readonly RectangleF Switch = new RectangleF(342, 144, 40, 22);
+        static readonly Rectangle StartupHit = new Rectangle(16, 242, 160, 26);
+
+        readonly Image icon;
+        readonly string author;
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 33 };
+        readonly Font fTitle = new Font("Segoe UI Semibold", 15f);
+        readonly Font fCaption = new Font("Segoe UI Semibold", 8.5f);
+        readonly Font fStatus = new Font("Segoe UI Semibold", 16f);
+        readonly Font fNote = new Font("Segoe UI", 10f);
+        readonly Font fTime = new Font("Segoe UI", 9f);
+        readonly Font fRow = new Font("Segoe UI", 9.5f);
+        readonly Font fChip = new Font("Segoe UI", 8.5f);
+        readonly Font fGoldS = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+        readonly Font fGoldB = new Font("Microsoft YaHei UI", 20f, FontStyle.Bold);
+        readonly Bitmap barOn, barOff;
+        float clock, shine = -0.3f, knob, level, textAlpha = 1f;
+
+        // What to show; set by MainForm, then call Invalidate
+        public bool On, Found, Calm, StartWithWindows, LogWarn, LogLive;
+        public string Status = "", Note = "", Time = "", LogText = "";
+        public event EventHandler ToggleClicked, StartupClicked;
+
+        public Canvas(Image icon, string author, bool on)
+        {
+            this.icon = icon;
+            this.author = author;
+            On = on;
+            knob = on ? 1f : 0f;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            barOn = BarBitmap(true);
+            barOff = BarBitmap(false);
+            anim.Tick += delegate { Step(); };
+            anim.Start();
+        }
+
+        public void SetStatus(string status, string note)
+        {
+            if (status != Status) textAlpha = 0f;
+            Status = status;
+            Note = note;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                anim.Dispose(); barOn.Dispose(); barOff.Dispose();
+                foreach (var f in new[] { fTitle, fCaption, fStatus, fNote, fTime, fRow, fChip, fGoldS, fGoldB }) f.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        void Step()
+        {
+            clock += 0.033f;
+            shine += 0.01f; if (shine > 1.6f) shine = -0.3f;
+            knob = Approach(knob, On ? 1f : 0f, 0.2f);
+            level = Approach(level, Found ? 1f : 0f, Found ? 0.033f / 0.35f : 0.033f / 1.6f);
+            textAlpha = Math.Min(1f, textAlpha + 0.11f);
+            if (Visible) Invalidate();
+        }
+
+        static float Approach(float v, float target, float step)
+        {
+            return v < target ? Math.Min(target, v + step) : Math.Max(target, v - step);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = Bar.Contains(e.Location) || StartupHit.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (Bar.Contains(e.Location)) { if (ToggleClicked != null) ToggleClicked(this, EventArgs.Empty); }
+            else if (StartupHit.Contains(e.Location)) { if (StartupClicked != null) StartupClicked(this, EventArgs.Empty); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+            // Match found: soft green light behind the bar, pulsing gently; fades out after
+            float boost = level * (Found ? 0.78f + 0.22f * (float)Math.Sin(clock * 2 * Math.PI / 0.9) : 1f);
+            if (boost > 0.01f)
+                using (var p = new GraphicsPath())
+                {
+                    p.AddEllipse(RectangleF.Inflate(Bar, 70, 46));
+                    using (var b = new PathGradientBrush(p))
+                    {
+                        b.CenterColor = Color.FromArgb((int)(95 * boost), 70, 200, 120);
+                        b.SurroundColors = new[] { Color.FromArgb(0, 70, 200, 120) };
+                        g.FillPath(b, p);
+                    }
+                }
+
+            g.DrawImage(icon, 20, 16, 40, 40);
+            using (var b = new SolidBrush(Text1)) g.DrawString(Program.AppName, fTitle, b, 68, 20);
+            DrawGold(g, 20, 66, 50);
+
+            // The bar
+            float breathe = 0.38f + 0.08f * (float)Math.Sin(clock * 2 * Math.PI / 2.6);
+            float edge = !On ? 0f : (Calm && boost < 0.01f ? 0.22f : breathe + (1f - breathe) * boost);
+            if (edge > 0) GlowEdge(g, Bar, 3, edge);
+            g.DrawImage(On ? barOn : barOff, Bar.X - 2, Bar.Y - 2);
+            if (On && boost > 0.01f)
+                using (var p = Round(Bar, 3))
+                using (var b = new LinearGradientBrush(Bar, Color.FromArgb((int)(70 * boost), 140, 240, 175), Color.FromArgb((int)(35 * boost), 90, 200, 130), 90f))
+                    g.FillPath(b, p);
+
+            Spaced(g, On ? "AUTO ACCEPT  ON" : "AUTO ACCEPT  OFF", fCaption, On ? Color.FromArgb(200, 232, 214) : Text2, Bar.X + 20, Bar.Y + 14, 1.8f, 1f);
+            string status = On ? Status : "Off", note = On ? Note : "click to turn on";
+            float a = On ? textAlpha : 1f;
+            float nx = Spaced(g, status.ToUpper(), fStatus, Color.White, Bar.X + 20, Bar.Y + 36, 1.6f, a);
+            using (var b = new SolidBrush(Color.FromArgb((int)(255 * a), On ? Color.FromArgb(215, 236, 224) : Text2)))
+                g.DrawString("(" + note + ")", fNote, b, nx + 4, Bar.Y + 44);
+            if (On)
+                using (var b = new SolidBrush(Color.FromArgb(185, 215, 198)))
+                {
+                    var sz = g.MeasureString(Time, fTime);
+                    g.DrawString(Time, fTime, b, Switch.X + Switch.Width / 2f - sz.Width / 2f, Bar.Y + 50);
+                }
+            DrawSwitch(g);
+
+            // Bottom row: Start with Windows, and whether Dota's log is being read
+            using (var p = new Pen(Color.FromArgb(36, 38, 40), 1f)) g.DrawLine(p, 20, 234, 400, 234);
+            using (var p = new Pen(Color.FromArgb(110, 112, 114), 1.3f)) g.DrawRectangle(p, 20, 249, 13, 13);
+            if (StartWithWindows)
+                using (var p = new Pen(Live, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(p, new[] { new PointF(23, 255.5f), new PointF(26, 258.5f), new PointF(31, 252f) });
+            using (var b = new SolidBrush(Text2)) g.DrawString("Start with Windows", fRow, b, 38, 246);
+            var tsz = g.MeasureString(LogText, fChip);
+            float tx = 400 - tsz.Width;
+            using (var b = new SolidBrush(LogWarn ? Warn : LogLive ? Live : Text2)) g.FillEllipse(b, tx - 9, 247 + tsz.Height / 2f - 3, 6, 6);
+            using (var b = new SolidBrush(LogWarn ? Warn : Text2)) g.DrawString(LogText, fChip, b, tx, 247);
+        }
+
+        void DrawSwitch(Graphics g)
+        {
+            using (var p = Round(Switch, Switch.Height / 2f))
+            {
+                using (var b = new SolidBrush(Mix(Color.FromArgb(48, 50, 52), Color.FromArgb(24, 62, 42), knob))) g.FillPath(b, p);
+                using (var pen = new Pen(Mix(Color.FromArgb(120, 122, 125), Color.FromArgb(220, 255, 255, 255), knob), 1.4f)) g.DrawPath(pen, p);
+            }
+            float k = Switch.Height - 7, kx = Switch.X + 3.5f + (Switch.Width - k - 7) * knob;
+            using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(b, kx, Switch.Y + 4.5f, k, k);
+            using (var b = new SolidBrush(Mix(Color.FromArgb(175, 176, 178), Color.White, knob))) g.FillEllipse(b, kx, Switch.Y + 3.5f, k, k);
+        }
+
+        static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        // Dota's ACCEPT bar: muted teal-green, faint grain, light bevel on top (grey when off)
+        static Bitmap BarBitmap(bool on)
+        {
+            var bmp = new Bitmap((int)Bar.Width + 4, (int)Bar.Height + 4);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var r = new RectangleF(2, 2, Bar.Width, Bar.Height);
+                using (var p = Round(r, 3))
+                {
+                    using (var b = new LinearGradientBrush(r, on ? Color.FromArgb(73, 118, 96) : Color.FromArgb(52, 54, 56), on ? Color.FromArgb(49, 79, 66) : Color.FromArgb(36, 37, 39), 90f))
+                        g.FillPath(b, p);
+                    using (var b = new LinearGradientBrush(r, Color.Black, Color.Black, 0f))
+                    {
+                        var bl = new ColorBlend(3);
+                        bl.Colors = new[] { Color.FromArgb(55, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(55, 0, 0, 0) };
+                        bl.Positions = new[] { 0f, 0.5f, 1f };
+                        b.InterpolationColors = bl;
+                        g.FillPath(b, p);
+                    }
+                    g.SetClip(p);
+                    var rnd = new Random(7);
+                    using (var lb = new SolidBrush(Color.FromArgb(9, 255, 255, 255)))
+                    using (var db = new SolidBrush(Color.FromArgb(16, 0, 0, 0)))
+                        for (int i = 0; i < (int)(r.Width * r.Height / 80); i++)
+                        {
+                            float s = 0.6f + (float)rnd.NextDouble() * 1.6f;
+                            g.FillEllipse(rnd.Next(2) == 0 ? lb : db, r.X + (float)rnd.NextDouble() * r.Width, r.Y + (float)rnd.NextDouble() * r.Height, s, s);
+                        }
+                    using (var hi = new Pen(on ? Color.FromArgb(150, 140, 205, 170) : Color.FromArgb(60, 255, 255, 255), 1.2f)) g.DrawLine(hi, r.X + 3, r.Y + 1.2f, r.Right - 3, r.Y + 1.2f);
+                    using (var lo = new Pen(Color.FromArgb(110, 10, 22, 16), 1.2f)) g.DrawLine(lo, r.X + 3, r.Bottom - 1.2f, r.Right - 3, r.Bottom - 1.2f);
+                    g.ResetClip();
+                    using (var pen = new Pen(on ? Color.FromArgb(104, 160, 132) : Color.FromArgb(78, 80, 83), 1.3f)) g.DrawPath(pen, p);
+                }
+            }
+            return bmp;
+        }
+
+        // Soft green glow around a rounded rect (strength 0..1)
+        static void GlowEdge(Graphics g, RectangleF r, float rad, float strength)
+        {
+            for (int i = 12; i >= 1; i--)
+                using (var p = Round(RectangleF.Inflate(r, i, i), rad + i))
+                using (var pen = new Pen(Color.FromArgb((int)(strength * (13 - i) * 4.2f), 80, 220, 140), 2f))
+                    g.DrawPath(pen, p);
+        }
+
+        // Letter-spaced text with a soft shadow; returns the x after the last letter
+        static float Spaced(Graphics g, string s, Font f, Color col, float x, float y, float track, float alpha)
+        {
+            using (var fmt = new StringFormat(StringFormat.GenericTypographic))
+            using (var b = new SolidBrush(Color.FromArgb((int)(col.A * alpha), col)))
+            using (var sh = new SolidBrush(Color.FromArgb((int)(120 * alpha), 0, 0, 0)))
+            {
+                fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                foreach (char ch in s)
+                {
+                    string t = ch.ToString();
+                    g.DrawString(t, f, sh, x + 0.8f, y + 1f, fmt);
+                    g.DrawString(t, f, b, x, y, fmt);
+                    x += g.MeasureString(t, f, PointF.Empty, fmt).Width + track;
+                }
+            }
+            return x;
+        }
+
+        // Gold author box: sized to the text, glowing gold letters with a moving shine
+        void DrawGold(Graphics g, float x, float y, float h)
+        {
+            const string label = "作者  ·  ";
+            using (var fmt = new StringFormat(StringFormat.GenericTypographic))
+            {
+                SizeF ls = g.MeasureString(label, fGoldS, PointF.Empty, fmt), bs = g.MeasureString(author, fGoldB, PointF.Empty, fmt);
+                var box = new RectangleF(x + 1.5f, y + 1.5f, 18 + ls.Width + bs.Width + 22 - 3, h - 3);
+                Color goldHi = Color.FromArgb(255, 236, 150), gold = Color.FromArgb(245, 190, 60), goldLo = Color.FromArgb(160, 105, 20);
+                using (var plate = Round(box, 10))
+                {
+                    using (var bg = new LinearGradientBrush(box, Color.FromArgb(48, 32, 10), Color.FromArgb(20, 14, 6), 90f)) g.FillPath(bg, plate);
+                    using (var fr = new LinearGradientBrush(box, goldHi, goldLo, 45f)) using (var pen = new Pen(fr, 2f)) g.DrawPath(pen, plate);
+                }
+                float em = g.DpiY / 72f;
+                using (var tp = new GraphicsPath())
+                {
+                    tp.AddString(label, fGoldS.FontFamily, (int)FontStyle.Bold, fGoldS.SizeInPoints * em, new PointF(x + 18, y + (h - ls.Height) / 2f + 2), fmt);
+                    tp.AddString(author, fGoldB.FontFamily, (int)FontStyle.Bold, fGoldB.SizeInPoints * em, new PointF(x + 18 + ls.Width, y + (h - bs.Height) / 2f), fmt);
+                    for (int i = 6; i >= 1; i--)
+                        using (var gp = new Pen(Color.FromArgb(18 + (6 - i) * 6, 255, 190, 40), i * 2.2f) { LineJoin = LineJoin.Round }) g.DrawPath(gp, tp);
+                    var tb = tp.GetBounds();
+                    using (var fill = new LinearGradientBrush(new RectangleF(tb.X - 1, tb.Y - 1, tb.Width + 2, tb.Height + 2), gold, gold, 20f))
+                    {
+                        var blend = new ColorBlend(5);
+                        float s = Math.Max(0.02f, Math.Min(0.98f, shine));
+                        float a = Math.Max(0.01f, s - 0.12f), b = Math.Min(0.99f, s + 0.12f);
+                        if (a >= s) a = s - 0.005f;
+                        if (b <= s) b = s + 0.005f;
+                        blend.Positions = new[] { 0f, a, s, b, 1f };
+                        blend.Colors = new[] { goldHi, gold, (shine > -0.05f && shine < 1.05f) ? Color.White : gold, gold, goldLo };
+                        fill.InterpolationColors = blend;
+                        g.FillPath(fill, tp);
+                    }
+                    using (var edge = new Pen(Color.FromArgb(200, 110, 70, 10), 1f)) g.DrawPath(edge, tp);
+                }
+            }
+        }
+
+        static GraphicsPath Round(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath();
+            float d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
     static class Program
     {
         public const string AppName = "Dota Auto Accept";
+        public const string Author = "小象最牛逼"; // 小象最牛逼
         static Mutex mutex;
 
         [STAThread]
@@ -64,7 +358,6 @@ namespace DotaAutoAccept
     class Settings
     {
         public bool Enabled = true;
-        public bool Sound = false;
         public bool FirstCloseHintShown = false;
 
         static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DotaAutoAccept"); } }
@@ -83,7 +376,6 @@ namespace DotaAutoAccept
                     string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
                     bool b = v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
                     if (k == "Enabled") s.Enabled = b;
-                    else if (k == "Sound") s.Sound = b;
                     else if (k == "FirstCloseHintShown") s.FirstCloseHintShown = b;
                 }
             }
@@ -98,7 +390,6 @@ namespace DotaAutoAccept
                 Directory.CreateDirectory(Dir);
                 File.WriteAllText(FilePath,
                     "Enabled=" + (Enabled ? "1" : "0") + "\r\n" +
-                    "Sound=" + (Sound ? "1" : "0") + "\r\n" +
                     "FirstCloseHintShown=" + (FirstCloseHintShown ? "1" : "0") + "\r\n");
             }
             catch { }
@@ -270,15 +561,7 @@ namespace DotaAutoAccept
     // ---------------------------------------------------------------- window
     class MainForm : Form
     {
-        // Colours taken from Dota's own accept popup
-        static readonly Color Bg = Color.FromArgb(22, 22, 23);
-        static readonly Color PanelBg = Color.FromArgb(34, 36, 38);
-        static readonly Color Text1 = Color.FromArgb(232, 230, 218);
-        static readonly Color Text2 = Color.FromArgb(150, 152, 148);
-        static readonly Color Green = Color.FromArgb(63, 102, 83);
-        static readonly Color GreenHi = Color.FromArgb(94, 150, 122);
-        static readonly Color Off = Color.FromArgb(70, 72, 74);
-        static readonly Color Warn = Color.FromArgb(230, 160, 70);
+        static readonly Color Bg = Color.FromArgb(13, 14, 15);
 
         const int FirstPressDelayMs = 350;
         const int RetryEveryMs = 1500;
@@ -299,10 +582,11 @@ namespace DotaAutoAccept
         int presses;
         DateTime lastHealthCheck = DateTime.MinValue;
 
-        Label statusBig, statusSmall, logInfo;
-        ListBox history;
-        Button toggle;
-        CheckBox soundBox, startupBox;
+        Canvas view;
+        const string StStarted = "Started", StQueuing = "Queuing", StFound = "Match found",
+                     StAccepted = "Accepted", StInGame = "In game", StEnded = "Game ended";
+        string stage = "";
+        DateTime stageAt;
 
         public MainForm(string logOverride, string target, bool tray)
         {
@@ -313,12 +597,10 @@ namespace DotaAutoAccept
             Text = Program.AppName;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor = Bg;
-            ForeColor = Text1;
-            Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(420, 520);
+            ClientSize = new Size(420, 278);
             BuildUi();
 
             trayIcon.Icon = Icon;
@@ -349,8 +631,8 @@ namespace DotaAutoAccept
             timer.Tick += delegate { Tick(); };
             timer.Start();
             tail.ReadNew(); // skip old lines
+            SetStage(StStarted, "waiting for Dota 2");
             RefreshUi();
-            AddHistory("App started" + (tail.Path == null ? " — Dota not found" : ""));
         }
 
         protected override void SetVisibleCore(bool value)
@@ -361,67 +643,14 @@ namespace DotaAutoAccept
 
         void BuildUi()
         {
-            var header = new PictureBox
+            view = new Canvas(Icon.ToBitmap(), Program.Author, settings.Enabled) { Dock = DockStyle.Fill, StartWithWindows = Settings.StartWithWindows };
+            view.ToggleClicked += delegate { SetEnabled(!settings.Enabled); };
+            view.StartupClicked += delegate
             {
-                Image = Icon.ToBitmap(),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                Bounds = new Rectangle(20, 18, 44, 44)
+                try { Settings.StartWithWindows = !Settings.StartWithWindows; } catch { }
+                view.StartWithWindows = Settings.StartWithWindows;
             };
-            var title = new Label
-            {
-                Text = Program.AppName,
-                Font = new Font("Segoe UI Semibold", 15f),
-                AutoSize = true,
-                Location = new Point(74, 20)
-            };
-            var sub = new Label
-            {
-                Text = "Presses Enter on \u201CYour game is ready\u201D",
-                ForeColor = Text2,
-                AutoSize = true,
-                Location = new Point(76, 46)
-            };
-
-            var statusPanel = new Panel { BackColor = PanelBg, Bounds = new Rectangle(20, 80, 380, 92) };
-            statusBig = new Label { Font = new Font("Segoe UI Semibold", 14f), AutoSize = false, Bounds = new Rectangle(14, 12, 352, 32) };
-            statusSmall = new Label { ForeColor = Text2, AutoSize = false, Bounds = new Rectangle(14, 48, 352, 36) };
-            statusPanel.Controls.Add(statusBig);
-            statusPanel.Controls.Add(statusSmall);
-
-            var histLabel = new Label { Text = "Today", ForeColor = Text2, AutoSize = true, Location = new Point(20, 184) };
-            history = new ListBox
-            {
-                BackColor = PanelBg,
-                ForeColor = Text1,
-                BorderStyle = BorderStyle.None,
-                Bounds = new Rectangle(20, 206, 380, 140),
-                IntegralHeight = false,
-                SelectionMode = SelectionMode.None
-            };
-
-            soundBox = new CheckBox { Text = "Play a sound when a match is found", AutoSize = true, Location = new Point(20, 356), Checked = settings.Sound };
-            soundBox.CheckedChanged += delegate { settings.Sound = soundBox.Checked; settings.Save(); };
-            startupBox = new CheckBox { Text = "Start with Windows (in the tray)", AutoSize = true, Location = new Point(20, 382), Checked = Settings.StartWithWindows };
-            startupBox.CheckedChanged += delegate
-            {
-                try { Settings.StartWithWindows = startupBox.Checked; }
-                catch { startupBox.Checked = Settings.StartWithWindows; }
-            };
-
-            logInfo = new Label { ForeColor = Text2, Font = new Font("Segoe UI", 8.5f), AutoSize = false, Bounds = new Rectangle(20, 408, 380, 34) };
-
-            toggle = new Button
-            {
-                Bounds = new Rectangle(20, 448, 380, 56),
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI Semibold", 14f),
-                ForeColor = Text1,
-                Cursor = Cursors.Hand
-            };
-            toggle.FlatAppearance.BorderSize = 2;
-            toggle.Click += delegate { SetEnabled(!settings.Enabled); };
-
-            Controls.AddRange(new Control[] { header, title, sub, statusPanel, histLabel, history, soundBox, startupBox, logInfo, toggle });
+            Controls.Add(view);
         }
 
         void SetEnabled(bool on)
@@ -429,64 +658,34 @@ namespace DotaAutoAccept
             settings.Enabled = on;
             settings.Save();
             if (!on) waitingForAccept = false;
-            AddHistory(on ? "Turned on" : "Turned off");
             RefreshUi();
+        }
+
+        // Current status in the bar, e.g. "Queuing (watching Dota's log)"
+        void SetStage(string stage, string note)
+        {
+            if (stage != this.stage) stageAt = DateTime.Now;
+            this.stage = stage;
+            view.SetStatus(stage, note);
+            view.Time = stageAt.ToString("HH:mm");
         }
 
         void RefreshUi()
         {
             bool dotaRunning = Win.FindWindow(targetProcess) != IntPtr.Zero;
-            if (!settings.Enabled)
-            {
-                statusBig.Text = "Off";
-                statusBig.ForeColor = Text2;
-                statusSmall.Text = "Matches won't be accepted for you.";
-            }
-            else if (waitingForAccept)
-            {
-                statusBig.Text = "Match found \u2014 accepting\u2026";
-                statusBig.ForeColor = GreenHi;
-                statusSmall.Text = "Pressing Enter in Dota (try " + presses + " of " + MaxPresses + ").";
-            }
-            else
-            {
-                statusBig.Text = "On \u2014 waiting for a match";
-                statusBig.ForeColor = GreenHi;
-                statusSmall.Text = dotaRunning ? "Dota is running. Queue up and leave the rest to me."
-                                               : "Dota isn't running yet. I'll be ready when it is.";
-            }
+            if (!dotaRunning && stage != StStarted) SetStage(StStarted, "waiting for Dota 2");
+            else if (dotaRunning && stage == StStarted) SetStage(StQueuing, "watching Dota's log");
 
-            toggle.Text = settings.Enabled ? "ON  \u2014  click to turn off" : "OFF  \u2014  click to turn on";
-            toggle.BackColor = settings.Enabled ? Green : Off;
-            toggle.FlatAppearance.BorderColor = settings.Enabled ? GreenHi : Text2;
+            view.On = settings.Enabled;
+            view.Found = settings.Enabled && waitingForAccept;
+            view.Calm = stage == StStarted || stage == StInGame;
             trayIcon.Text = Program.AppName + (settings.Enabled ? " (on)" : " (off)");
 
-            logInfo.ForeColor = Text2;
-            if (tail.Path == null)
-            {
-                logInfo.Text = "Can't find Dota 2 in your Steam libraries.";
-                logInfo.ForeColor = Warn;
-            }
-            else if (NeedsCondebugWarning())
-            {
-                logInfo.Text = "Dota isn't writing its log. In Steam: Dota 2 \u2192 Properties \u2192 Launch options, add -condebug, then restart Dota.";
-                logInfo.ForeColor = Warn;
-            }
-            else
-            {
-                logInfo.Text = File.Exists(tail.Path)
-                    ? "✓ Reading Dota's log (updated " + Ago(File.GetLastWriteTime(tail.Path)) + ")"
-                    : "Dota's log will appear once Dota starts (needs -condebug).";
-            }
-        }
-
-        static string Ago(DateTime t)
-        {
-            var d = DateTime.Now - t;
-            if (d.TotalMinutes < 1) return "just now";
-            if (d.TotalHours < 1) return (int)d.TotalMinutes + " min ago";
-            if (d.TotalDays < 1) return (int)d.TotalHours + " h ago";
-            return t.ToString("d MMM");
+            view.LogWarn = tail.Path == null || NeedsCondebugWarning();
+            view.LogLive = !view.LogWarn && File.Exists(tail.Path);
+            view.LogText = tail.Path == null ? "Dota 2 not found"
+                         : view.LogWarn ? "Add -condebug to Dota's launch options"
+                         : view.LogLive ? "Reading Dota log" : "Waiting for Dota's log";
         }
 
         // Dota has been open a while but the log hasn't been touched since it started.
@@ -519,7 +718,7 @@ namespace DotaAutoAccept
                     if (presses >= MaxPresses)
                     {
                         waitingForAccept = false;
-                        AddHistory("Couldn't accept \u2014 please click Accept yourself");
+                        SetStage(StFound, "click Accept yourself");
                         Notify("Couldn't accept", "Please click Accept in Dota yourself.");
                     }
                     else
@@ -543,8 +742,11 @@ namespace DotaAutoAccept
                 line.Contains("CGCSOCacheUnsubscribedJob(owner=<Lobby:"))
             {
                 // A new match lobby, or the last one fell apart: start fresh.
-                if (waitingForAccept && line.Contains("Unsubscribed"))
-                    AddHistory("Match cancelled (someone didn't accept)");
+                if (line.Contains("Unsubscribed"))
+                {
+                    if (stage == StInGame) SetStage(StEnded, "ready for the next queue");
+                    else if (stage == StFound || stage == StAccepted) SetStage(StQueuing, "match cancelled");
+                }
                 waitingForAccept = false;
                 acceptedThisLobby = false;
                 RefreshUi();
@@ -556,8 +758,7 @@ namespace DotaAutoAccept
                     waitingForAccept = true;
                     foundAt = DateTime.Now;
                     presses = 0;
-                    AddHistory("Match found");
-                    if (settings.Sound) SystemSounds.Exclamation.Play();
+                    SetStage(StFound, "accepting…");
                     RefreshUi();
                 }
             }
@@ -565,8 +766,7 @@ namespace DotaAutoAccept
             {
                 if (!acceptedThisLobby)
                 {
-                    double secs = (DateTime.Now - foundAt).TotalSeconds;
-                    AddHistory(waitingForAccept ? "Accepted \u2713  (" + secs.ToString("0.0") + " s)" : "Accepted (by you)");
+                    SetStage(StAccepted, waitingForAccept ? "pressed Enter" : "by you");
                     if (waitingForAccept) Notify("Match accepted", "Good luck, have fun.");
                 }
                 acceptedThisLobby = true;
@@ -576,7 +776,8 @@ namespace DotaAutoAccept
             else if (line.Contains("LOBBY STATE RUN"))
             {
                 waitingForAccept = false;
-                AddHistory("Game starting");
+                SetStage(StInGame, "paused until it ends");
+                RefreshUi();
             }
         }
 
@@ -585,20 +786,13 @@ namespace DotaAutoAccept
             presses++;
             lastPress = DateTime.Now;
             IntPtr h = Win.FindWindow(targetProcess);
-            if (h == IntPtr.Zero) { AddHistory("Dota window not found"); return; }
+            if (h == IntPtr.Zero) return;
             if (!Win.BringToFront(h))
             {
                 Win.FlashWindow(h, true);
-                AddHistory("Windows didn't let me bring Dota forward (try " + presses + ")");
                 return;
             }
             Win.PressEnter();
-        }
-
-        void AddHistory(string text)
-        {
-            history.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "   " + text);
-            while (history.Items.Count > 200) history.Items.RemoveAt(history.Items.Count - 1);
         }
 
         void Notify(string title, string text)

@@ -4,7 +4,9 @@ A small Windows tray app. When Dota 2 finds a match, it brings Dota to the front
 
 It doesn't read the screen. It watches Dota's own console log, so it needs no calibration and works with any monitor setup, resolution or window mode.
 
-<img src="assets/icon-256.png" width="96" alt="icon">
+<img src="assets/screenshot.png" width="426" alt="Dota Auto Accept window">
+
+**Author:** 小象最牛逼
 
 ## Setup
 
@@ -14,25 +16,33 @@ It doesn't read the screen. It watches Dota's own console log, so it needs no ca
    ```
    Restart Dota afterwards.
 2. **Get the app.** Download `DotaAutoAccept.exe` from the [Releases](../../releases) page, or build it yourself (see below).
-3. **Run it.** The window shows **On, waiting for a match**. Queue up as usual.
+3. **Run it.** The green bar shows **AUTO ACCEPT ON** and what Dota is doing. Queue up as usual.
 
-When a match pops, the app brings Dota forward, presses Enter and logs `Accepted ✓` in its history list. If you're away from the screen it also shows a tray notification.
+When a match pops, the bar glows green while the app brings Dota forward and presses Enter. If you're away from the screen it also shows a tray notification.
 
 ## Using it
 
 | Control | What it does |
 |---|---|
-| Big **ON / OFF** button | Turns auto-accept on or off (remembered between runs) |
-| *Play a sound when a match is found* | Plays a Windows sound when a match pops |
+| **Green bar / switch** | Click it to turn auto-accept on or off (remembered between runs) |
 | *Start with Windows (in the tray)* | Starts the app hidden in the tray when you log in |
 | Closing the window | Hides it to the tray. Right-click the tray icon → **Quit** to exit |
 | Tray icon | Left-click to open; right-click for Open / Turn on/off / Quit |
 
-The **Today** list shows what happened: match found, accepted (and how fast), cancelled, game starting.
+The bar shows one status, with what the app is doing in brackets:
 
-The line at the bottom shows whether the log is being read. If it turns orange:
-- *"Dota isn't writing its log"*: `-condebug` is missing. Add it and restart Dota.
-- *"Can't find Dota 2 in your Steam libraries"*: Dota isn't installed in a Steam library the app can find.
+| Status | Meaning |
+|---|---|
+| Started (waiting for Dota 2) | Dota isn't running |
+| Queuing (watching Dota's log) | Dota is running; waiting for a match |
+| Match found (accepting…) | Pressing Enter in Dota; the bar glows |
+| Accepted (pressed Enter) | The accept went through |
+| In game (paused until it ends) | Nothing to do until the game is over |
+| Game ended (ready for the next queue) | Back to waiting |
+
+The bottom-right shows whether Dota's log is being read. If it turns orange:
+- *"Add -condebug to Dota's launch options"*: Dota isn't writing its log. Add it and restart Dota.
+- *"Dota 2 not found"*: Dota isn't installed in a Steam library the app can find.
 
 ## How it works
 
@@ -81,13 +91,18 @@ Open Notepad, then append the lines from the table above to `fake.log`. When the
 
 | Path | Contents |
 |---|---|
-| `src/DotaAutoAccept.cs` | The whole app: log reader, window focus + key press, WinForms UI, tray icon |
+| `src/DotaAutoAccept.cs` | The whole app: log reader, window focus + key press, the window, tray icon |
 | `build.ps1` | Build script |
-| `tools/make-icon.ps1` | Draws the app icon |
-| `assets/` | `app.ico` and a 256 px preview |
+| `tools/make-icon.ps1` | Draws the app icon: the Dota 2 logo with a green check-mark badge |
+| `assets/` | `app.ico`, the cut-out Dota 2 logo it's drawn from, and the README screenshot |
 
 Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Windows* uses the `HKCU\…\CurrentVersion\Run` registry key. The app keeps no other data.
 
+## Credits
+
+- **小象最牛逼**: author.
+- **Xiang**: contributor, and the source of the idea. Xiang's earlier tool, **dota2helper**, inspired this app.
+
 ## Disclaimer
 
-A personal hobby project, not affiliated with or endorsed by Valve. It only reads a log file Dota writes on purpose and presses one key. It doesn't touch game memory or network traffic. Use it at your own discretion.
+A personal hobby project, not affiliated with or endorsed by Valve. The Dota 2 logo in the icon is a trademark of Valve Corporation. It only reads a log file Dota writes on purpose and presses one key. It doesn't touch game memory or network traffic. Use it at your own discretion.
