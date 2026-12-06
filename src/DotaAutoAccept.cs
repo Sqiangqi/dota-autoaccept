@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Dota Auto Accept")]
 [assembly: System.Reflection.AssemblyProduct("Dota Auto Accept")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly: System.Reflection.AssemblyCompany("小象最牛逼")]
 [assembly: System.Reflection.AssemblyCopyright("作者 小象最牛逼")]
 
@@ -49,7 +49,7 @@ namespace DotaAutoAccept
         readonly Font fTitle = new Font("Segoe UI Semibold", 15f);
         readonly Font fCaption = new Font("Segoe UI Semibold", 8.5f);
         readonly Font fStatus = new Font("Segoe UI Semibold", 16f);
-        readonly Font fNote = new Font("Segoe UI", 10f);
+        readonly Font fNote = new Font("Segoe UI", 8.5f);
         readonly Font fTime = new Font("Segoe UI", 9f);
         readonly Font fRow = new Font("Segoe UI", 9.5f);
         readonly Font fChip = new Font("Segoe UI", 8.5f);
@@ -161,9 +161,9 @@ namespace DotaAutoAccept
             Spaced(g, On ? "AUTO ACCEPT  ON" : "AUTO ACCEPT  OFF", fCaption, On ? Color.FromArgb(200, 232, 214) : Text2, Bar.X + 20, Bar.Y + 14, 1.8f, 1f);
             string status = On ? Status : "Off", note = On ? Note : "click to turn on";
             float a = On ? textAlpha : 1f;
-            float nx = Spaced(g, status.ToUpper(), fStatus, Color.White, Bar.X + 20, Bar.Y + 36, 1.6f, a);
+            Spaced(g, status.ToUpper(), fStatus, Color.White, Bar.X + 20, Bar.Y + 31, 1.6f, a);
             using (var b = new SolidBrush(Color.FromArgb((int)(255 * a), On ? Color.FromArgb(215, 236, 224) : Text2)))
-                g.DrawString("(" + note + ")", fNote, b, nx + 4, Bar.Y + 44);
+                g.DrawString("(" + note + ")", fNote, b, Bar.X + 19, Bar.Y + 60);
             if (On)
                 using (var b = new SolidBrush(Color.FromArgb(185, 215, 198)))
                 {
