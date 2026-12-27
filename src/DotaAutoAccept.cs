@@ -1,18 +1,22 @@
 // Dota Auto Accept
 // Watches Dota 2's console.log (needs the -condebug launch option). When a match is found
 // and you haven't accepted yet, it brings Dota to the front and presses Enter, then checks
-// the log to confirm the accept went through. No screen reading, no calibration.
+// the log to confirm the accept went through. No calibration.
+// With "Skip Perfect" on, it first reads the popup (see PopupReader.cs) and clicks Queue Again
+// instead when Dota Plus rates the Skill Balance "Perfect". Otherwise it never reads the screen.
 //
 // Built with the .NET Framework C# compiler (C# 5), see build.ps1.
 // Test switches: --log <file>   use this log instead of Dota's
 //                --target <name> process to bring forward instead of dota2 (e.g. notepad)
 //                --tray          start hidden in the tray (used by "Start with Windows")
+//                --updated       wait for the old version to quit (used after an update)
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Net;
@@ -25,7 +29,8 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Dota Auto Accept")]
 [assembly: System.Reflection.AssemblyProduct("Dota Auto Accept")]
-[assembly: System.Reflection.AssemblyVersion("1.1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion(DotaAutoAccept.Program.Version)]
 [assembly: System.Reflection.AssemblyCompany("小象最牛逼")]
 [assembly: System.Reflection.AssemblyCopyright("作者 小象最牛逼")]
 
@@ -42,7 +47,8 @@ namespace DotaAutoAccept
         static readonly Color Warn = Color.FromArgb(230, 160, 70);
         static readonly RectangleF Bar = new RectangleF(20, 130, 380, 84);
         static readonly RectangleF Switch = new RectangleF(342, 144, 40, 22);
-        static readonly Rectangle StartupHit = new Rectangle(16, 242, 160, 26);
+        static readonly Rectangle StartupHit = new Rectangle(16, 268, 160, 24);
+        static readonly Rectangle SkipHit = new Rectangle(16, 244, 230, 24);
 
         readonly Image icon;
         readonly string author;
@@ -60,19 +66,20 @@ namespace DotaAutoAccept
         float clock, shine = -0.3f, knob, level, textAlpha = 1f;
 
         // What to show; set by MainForm, then call Invalidate
-        public bool On, Found, Calm, StartWithWindows, LogWarn, LogLive;
+        public bool On, SkipPerfect, Found, Calm, StartWithWindows, LogWarn, LogLive;
         public string Status = "", Note = "", Time = "", LogText = "";
         public string Pill = "";        // version / update status by the title
         public bool PillAccent, PillClickable;
-        public event EventHandler ToggleClicked, StartupClicked, PillClicked;
+        public event EventHandler ToggleClicked, SkipClicked, StartupClicked, PillClicked;
         RectangleF pillRect;
 
-        public Canvas(Image icon, string author, bool on)
+        public Canvas(Image icon, string author, bool on, bool skipPerfect)
         {
             this.icon = icon;
             this.author = author;
             On = on;
             knob = on ? 1f : 0f;
+            SkipPerfect = skipPerfect;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             barOn = BarBitmap(true);
             barOff = BarBitmap(false);
@@ -121,7 +128,7 @@ namespace DotaAutoAccept
         {
             base.OnMouseMove(e);
             bool pill = PillClickable && pillRect.Contains(e.Location);
-            Cursor = pill || Bar.Contains(e.Location) || StartupHit.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+            Cursor = pill || Bar.Contains(e.Location) || SkipHit.Contains(e.Location) || StartupHit.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -129,6 +136,7 @@ namespace DotaAutoAccept
             base.OnMouseClick(e);
             if (e.Button != MouseButtons.Left) return;
             if (Bar.Contains(e.Location)) { if (ToggleClicked != null) ToggleClicked(this, EventArgs.Empty); }
+            else if (SkipHit.Contains(e.Location)) { if (SkipClicked != null) SkipClicked(this, EventArgs.Empty); }
             else if (StartupHit.Contains(e.Location)) { if (StartupClicked != null) StartupClicked(this, EventArgs.Empty); }
             else if (PillClickable && pillRect.Contains(e.Location)) { if (PillClicked != null) PillClicked(this, EventArgs.Empty); }
         }
@@ -184,17 +192,26 @@ namespace DotaAutoAccept
                 }
             DrawSwitch(g);
 
-            // Bottom row: Start with Windows, and whether Dota's log is being read
+            // Bottom: the two checkboxes, and whether Dota's log is being read
             using (var p = new Pen(Color.FromArgb(36, 38, 40), 1f)) g.DrawLine(p, 20, 234, 400, 234);
-            using (var p = new Pen(Color.FromArgb(110, 112, 114), 1.3f)) g.DrawRectangle(p, 20, 249, 13, 13);
-            if (StartWithWindows)
-                using (var p = new Pen(Live, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                    g.DrawLines(p, new[] { new PointF(23, 255.5f), new PointF(26, 258.5f), new PointF(31, 252f) });
-            using (var b = new SolidBrush(Text2)) g.DrawString("Start with Windows", fRow, b, 38, 246);
+            float next = DrawCheck(g, 249, SkipPerfect, "Skip Perfect");
+            using (var b = new SolidBrush(Color.FromArgb(100, 103, 101))) g.DrawString("Needs Dota Plus", fChip, b, next + 5, 247);
+            DrawCheck(g, 273, StartWithWindows, "Start with Windows");
             var tsz = g.MeasureString(LogText, fChip);
             float tx = 400 - tsz.Width;
-            using (var b = new SolidBrush(LogWarn ? Warn : LogLive ? Live : Text2)) g.FillEllipse(b, tx - 9, 247 + tsz.Height / 2f - 3, 6, 6);
-            using (var b = new SolidBrush(LogWarn ? Warn : Text2)) g.DrawString(LogText, fChip, b, tx, 247);
+            using (var b = new SolidBrush(LogWarn ? Warn : LogLive ? Live : Text2)) g.FillEllipse(b, tx - 9, 271 + tsz.Height / 2f - 3, 6, 6);
+            using (var b = new SolidBrush(LogWarn ? Warn : Text2)) g.DrawString(LogText, fChip, b, tx, 271);
+        }
+
+        // A checkbox with its label; returns the x after the label
+        float DrawCheck(Graphics g, float y, bool on, string label)
+        {
+            using (var p = new Pen(Color.FromArgb(110, 112, 114), 1.3f)) g.DrawRectangle(p, 20, y, 13, 13);
+            if (on)
+                using (var p = new Pen(Live, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(p, new[] { new PointF(23, y + 6.5f), new PointF(26, y + 9.5f), new PointF(31, y + 3f) });
+            using (var b = new SolidBrush(Text2)) g.DrawString(label, fRow, b, 38, y - 3);
+            return 38 + g.MeasureString(label, fRow).Width;
         }
 
         void DrawSwitch(Graphics g)
@@ -350,6 +367,7 @@ namespace DotaAutoAccept
     static class Program
     {
         public const string AppName = "Dota Auto Accept";
+        public const string Version = "1.2a.1";     // the release's tag, without the v
         public const string Author = "小象最牛逼"; // 小象最牛逼
         static Mutex mutex;
 
@@ -391,9 +409,10 @@ namespace DotaAutoAccept
     class Settings
     {
         public bool Enabled = true;
+        public bool SkipPerfect = false;
         public bool FirstCloseHintShown = false;
 
-        static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DotaAutoAccept"); } }
+        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DotaAutoAccept"); } }
         static string FilePath { get { return Path.Combine(Dir, "settings.ini"); } }
 
         public static Settings Load()
@@ -409,6 +428,7 @@ namespace DotaAutoAccept
                     string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
                     bool b = v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
                     if (k == "Enabled") s.Enabled = b;
+                    else if (k == "SkipPerfect") s.SkipPerfect = b;
                     else if (k == "FirstCloseHintShown") s.FirstCloseHintShown = b;
                 }
             }
@@ -423,6 +443,7 @@ namespace DotaAutoAccept
                 Directory.CreateDirectory(Dir);
                 File.WriteAllText(FilePath,
                     "Enabled=" + (Enabled ? "1" : "0") + "\r\n" +
+                    "SkipPerfect=" + (SkipPerfect ? "1" : "0") + "\r\n" +
                     "FirstCloseHintShown=" + (FirstCloseHintShown ? "1" : "0") + "\r\n");
             }
             catch { }
@@ -535,7 +556,7 @@ namespace DotaAutoAccept
         }
     }
 
-    // ---------------------------------------------------------------- bringing Dota forward + Enter
+    // ---------------------------------------------------------------- bringing Dota forward, Enter, reading and clicking
     static class Win
     {
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -549,6 +570,17 @@ namespace DotaAutoAccept
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr h, bool invert);
 
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+
+        const uint LEFTDOWN = 0x0002, LEFTUP = 0x0004;
         const int SW_RESTORE = 9;
         const byte VK_MENU = 0x12, VK_RETURN = 0x0D, SC_RETURN = 0x1C;
         const uint KEYUP = 0x0002;
@@ -591,6 +623,64 @@ namespace DotaAutoAccept
             Thread.Sleep(40);
             keybd_event(VK_RETURN, SC_RETURN, KEYUP, UIntPtr.Zero);
         }
+
+        // Takes a picture of the middle of a window, where the match popup is. `origin` is the
+        // picture's top left corner on the screen. Null if there is nothing to take.
+        public static Bitmap CaptureMiddle(IntPtr h, out Point origin)
+        {
+            origin = Point.Empty;
+            IntPtr old = RealPixels();
+            Bitmap bmp = null;
+            try
+            {
+                RECT r;
+                var p = new POINT();
+                if (!GetClientRect(h, out r) || !ClientToScreen(h, ref p) || r.Bottom < 100 || r.Right < 100) return null;
+                int w = Math.Min(r.Right, r.Bottom * 9 / 10);
+                origin = new Point(p.X + (r.Right - w) / 2, p.Y);
+                bmp = new Bitmap(w, r.Bottom, PixelFormat.Format24bppRgb);
+                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(origin, Point.Empty, bmp.Size);
+                return bmp;
+            }
+            catch
+            {
+                if (bmp != null) bmp.Dispose();
+                return null;
+            }
+            finally { RestorePixels(old); }
+        }
+
+        // Clicks a point on the screen, then puts the mouse back where it was.
+        public static void Click(Point at)
+        {
+            IntPtr old = RealPixels();
+            try
+            {
+                POINT before;
+                bool known = GetCursorPos(out before);
+                SetCursorPos(at.X, at.Y);
+                Thread.Sleep(80);   // let Dota notice the mouse over the button
+                mouse_event(LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+                Thread.Sleep(50);
+                mouse_event(LEFTUP, 0, 0, 0, UIntPtr.Zero);
+                Thread.Sleep(50);
+                if (known) SetCursorPos(before.X, before.Y);
+            }
+            finally { RestorePixels(old); }
+        }
+
+        // With display scaling (125%, 150%...) Windows gives this app scaled coordinates. These two
+        // switch the current thread to the screen's real pixels and back (Windows 10 1607 and later).
+        static IntPtr RealPixels()
+        {
+            try { return SetThreadDpiAwarenessContext(new IntPtr(-4)); }
+            catch (EntryPointNotFoundException) { return IntPtr.Zero; }
+        }
+
+        static void RestorePixels(IntPtr old)
+        {
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+        }
     }
 
     // ---------------------------------------------------------------- window
@@ -607,22 +697,36 @@ namespace DotaAutoAccept
             return wc;
         }
 
-        public static string Version
-        {
-            get { var v = typeof(Updater).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
-        }
-
         // The latest release's version and exe link if it is newer than this copy, else null.
         // Throws if GitHub can't be reached.
         public static string[] Newer()
         {
             string json;
             using (var wc = Client()) json = wc.DownloadString(Api);
-            var tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+            var tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"");
             var url = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+/DotaAutoAccept\\.exe)\"");
             if (!tag.Success || !url.Success) throw new InvalidDataException();
-            if (new System.Version(tag.Groups[1].Value) <= new System.Version(Version)) return null;
+            if (!IsNewer(tag.Groups[1].Value, Program.Version)) return null;
             return new[] { tag.Groups[1].Value, url.Groups[1].Value };
+        }
+
+        // 1.1.1 < 1.2a.1 < 1.2a.2 < 1.2b.1 < 1.2 (= 1.2.0) < 1.2.1. Anything else is never newer.
+        public static bool IsNewer(string version, string than)
+        {
+            int[] a = Parse(version), b = Parse(than);
+            if (a == null || b == null) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return a[i] > b[i];
+            return false;
+        }
+
+        static int[] Parse(string v)
+        {
+            var m = Regex.Match(v, @"^(\d{1,6})\.(\d{1,6})([a-z]?)(?:\.(\d{1,6}))?$");
+            if (!m.Success) return null;
+            return new[] { int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value),
+                           m.Groups[3].Length > 0 ? m.Groups[3].Value[0] : 'z' + 1,
+                           m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0 };
         }
 
         // Downloads the new exe, swaps it in and starts it. The caller then quits.
@@ -648,6 +752,12 @@ namespace DotaAutoAccept
         const int FirstPressDelayMs = 350;
         const int RetryEveryMs = 1500;
         const int MaxPresses = 6;
+        const int LookEveryMs = 150;        // Skip Perfect: time between looks at the popup
+        const int LookForMs = 3000;         // no Skill Balance row by then: accept
+        const int AfterClickMs = 1000;
+        const int MaxSkipClicks = 3;
+        const int NewMatchAfterSkipMs = 10000;
+        const int ShowSkippingMs = 3000;    // keep "Skipping" on screen long enough to read
 
         readonly Settings settings = Settings.Load();
         readonly string targetProcess;
@@ -660,13 +770,21 @@ namespace DotaAutoAccept
         // match state
         bool waitingForAccept;      // accept window is open and we haven't accepted yet
         bool acceptedThisLobby;
-        DateTime foundAt, lastPress;
+        DateTime nextAct;
         int presses;
         string updateVersion, updateUrl;
+
+        // Skip Perfect, for the current match
+        bool looking;               // still deciding between Accept and Queue Again
+        DateTime lookUntil;
+        PopupReading lastLook;      // two looks in a row have to agree
+        int skipClicks;
+        string acceptReason;        // why it accepted although Skip Perfect is on
+        DateTime? skippedAt;
         DateTime lastHealthCheck = DateTime.MinValue;
 
         Canvas view;
-        const string StStarted = "Started", StQueuing = "Queuing", StFound = "Match found",
+        const string StStarted = "Started", StQueuing = "Queuing", StFound = "Match found", StSkipping = "Skipping",
                      StAccepted = "Accepted", StInGame = "In game", StEnded = "Game ended";
         string stage = "";
         DateTime stageAt;
@@ -683,7 +801,7 @@ namespace DotaAutoAccept
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(420, 278);
+            ClientSize = new Size(420, 302);
             BuildUi();
 
             trayIcon.Icon = Icon;
@@ -692,6 +810,7 @@ namespace DotaAutoAccept
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open", null, delegate { ShowFromTray(); });
             menu.Items.Add("Turn on / off", null, delegate { SetEnabled(!settings.Enabled); });
+            menu.Items.Add("Skip Perfect on / off", null, delegate { ToggleSkipPerfect(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Quit", null, delegate { Quit(); });
             trayIcon.ContextMenuStrip = menu;
@@ -726,9 +845,10 @@ namespace DotaAutoAccept
 
         void BuildUi()
         {
-            view = new Canvas(Icon.ToBitmap(), Program.Author, settings.Enabled) { Dock = DockStyle.Fill, StartWithWindows = Settings.StartWithWindows };
+            view = new Canvas(Icon.ToBitmap(), Program.Author, settings.Enabled, settings.SkipPerfect) { Dock = DockStyle.Fill, StartWithWindows = Settings.StartWithWindows };
             view.ToggleClicked += delegate { SetEnabled(!settings.Enabled); };
             view.PillClicked += delegate { InstallUpdate(); };
+            view.SkipClicked += delegate { ToggleSkipPerfect(); };
             view.StartupClicked += delegate
             {
                 try { Settings.StartWithWindows = !Settings.StartWithWindows; } catch { }
@@ -742,6 +862,13 @@ namespace DotaAutoAccept
             settings.Enabled = on;
             settings.Save();
             if (!on) waitingForAccept = false;
+            RefreshUi();
+        }
+
+        void ToggleSkipPerfect()
+        {
+            settings.SkipPerfect = !settings.SkipPerfect;
+            settings.Save();
             RefreshUi();
         }
 
@@ -761,7 +888,8 @@ namespace DotaAutoAccept
             else if (dotaRunning && stage == StStarted) SetStage(StQueuing, "watching Dota's log");
 
             view.On = settings.Enabled;
-            view.Found = settings.Enabled && waitingForAccept;
+            view.SkipPerfect = settings.SkipPerfect;
+            view.Found = settings.Enabled && (waitingForAccept || stage == StSkipping);
             view.Calm = stage == StStarted || stage == StInGame;
             trayIcon.Text = Program.AppName + (settings.Enabled ? " (on)" : " (off)");
 
@@ -794,10 +922,7 @@ namespace DotaAutoAccept
 
             if (waitingForAccept && settings.Enabled)
             {
-                var now = DateTime.Now;
-                bool due = presses == 0 ? (now - foundAt).TotalMilliseconds >= FirstPressDelayMs
-                                        : (now - lastPress).TotalMilliseconds >= RetryEveryMs;
-                if (due)
+                if (DateTime.Now >= nextAct)
                 {
                     if (presses >= MaxPresses)
                     {
@@ -807,10 +932,16 @@ namespace DotaAutoAccept
                     }
                     else
                     {
-                        Press();
+                        Act();
                     }
                     RefreshUi();
                 }
+            }
+
+            if (stage == StSkipping && !waitingForAccept && (DateTime.Now - stageAt).TotalMilliseconds >= ShowSkippingMs)
+            {
+                SetStage(StQueuing, "skipped a Perfect match");
+                RefreshUi();
             }
 
             if ((DateTime.Now - lastHealthCheck).TotalSeconds >= 3)
@@ -818,9 +949,9 @@ namespace DotaAutoAccept
                 lastHealthCheck = DateTime.Now;
                 RefreshUi();
             }
-            // Every 3 s is plenty; while a match waits for accept, check often so pressing stops
-            // as soon as the log confirms the accept.
-            timer.Interval = waitingForAccept ? 250 : 3000;
+            // While a match waits for accept, check often so pressing stops as soon as the log
+            // confirms it. With Dota open, 1 s notices a match in time; without it, 3 s is plenty.
+            timer.Interval = waitingForAccept || stage == StSkipping ? 200 : stage != StStarted ? 1000 : 3000;
         }
 
         void HandleLine(string line)
@@ -836,24 +967,43 @@ namespace DotaAutoAccept
                 }
                 waitingForAccept = false;
                 acceptedThisLobby = false;
+                skippedAt = null;
                 RefreshUi();
             }
             else if (line.Contains("k_EMsgGCReadyUpStatus"))
             {
+                // Normally a lobby line comes between two matches. After a skip, don't count on it:
+                // missing the next match would be worse.
+                if (skippedAt != null && (DateTime.Now - skippedAt.Value).TotalMilliseconds > NewMatchAfterSkipMs)
+                {
+                    skippedAt = null;
+                    acceptedThisLobby = false;
+                }
                 if (!acceptedThisLobby && !waitingForAccept && settings.Enabled)
                 {
                     waitingForAccept = true;
-                    foundAt = DateTime.Now;
+                    nextAct = DateTime.Now.AddMilliseconds(FirstPressDelayMs);
                     presses = 0;
-                    SetStage(StFound, "accepting…");
+                    looking = true;
+                    lookUntil = DateTime.MinValue;
+                    lastLook = null;
+                    skipClicks = 0;
+                    acceptReason = null;
+                    SetStage(StFound, settings.SkipPerfect ? "checking Skill Balance…" : "accepting…");
                     RefreshUi();
                 }
             }
             else if (line.Contains("k_EMsgGCReadyUp)") && line.Contains("Send msg"))
             {
+                // Declining may be logged as the same message, so after a Queue Again click it's a skip.
+                if (waitingForAccept && looking && skipClicks > 0)
+                {
+                    Skipped();
+                    return;
+                }
                 if (!acceptedThisLobby)
                 {
-                    SetStage(StAccepted, waitingForAccept ? "pressed Enter" : "by you");
+                    SetStage(StAccepted, !waitingForAccept || presses == 0 ? "by you" : acceptReason ?? "pressed Enter");
                     if (waitingForAccept) Notify("Match accepted", "Good luck, have fun.");
                 }
                 acceptedThisLobby = true;
@@ -868,25 +1018,92 @@ namespace DotaAutoAccept
             }
         }
 
-        void Press()
+        // Brings Dota forward, then accepts, or looks at the popup first when Skip Perfect is on.
+        void Act()
         {
-            presses++;
-            lastPress = DateTime.Now;
             IntPtr h = Win.FindWindow(targetProcess);
-            if (h == IntPtr.Zero) return;
-            if (!Win.BringToFront(h))
+            if (h == IntPtr.Zero || !Win.BringToFront(h))
             {
-                Win.FlashWindow(h, true);
+                presses++;
+                nextAct = DateTime.Now.AddMilliseconds(RetryEveryMs);
+                if (h != IntPtr.Zero) Win.FlashWindow(h, true);
                 return;
             }
+            if (looking && settings.SkipPerfect && !LookAndDecide(h)) return;
+            looking = false;
+            presses++;
             Win.PressEnter();
+            nextAct = DateTime.Now.AddMilliseconds(RetryEveryMs);
+        }
+
+        // Reads the popup once. True: accept the match. False: not sure yet, or Queue Again was clicked.
+        bool LookAndDecide(IntPtr h)
+        {
+            if (lookUntil == DateTime.MinValue) lookUntil = DateTime.Now.AddMilliseconds(LookForMs);
+            nextAct = DateTime.Now.AddMilliseconds(LookEveryMs);
+
+            Point origin;
+            using (var bmp = Win.CaptureMiddle(h, out origin))
+            {
+                var look = bmp == null ? new PopupReading() : PopupReader.Read(new GrayImage(bmp));
+                look.QueueAgain.Offset(origin);
+                // The popup may still be moving into place: wait until two looks give the same answer.
+                bool sure = lastLook != null && lastLook.Skill == look.Skill &&
+                            Math.Abs(lastLook.QueueAgain.X - look.QueueAgain.X) <= 3 && Math.Abs(lastLook.QueueAgain.Y - look.QueueAgain.Y) <= 3;
+                lastLook = look;
+
+                if (sure && look.Skill == SkillBalance.Perfect && skipClicks < MaxSkipClicks)
+                {
+                    skipClicks++;
+                    SetStage(StSkipping, "Skill Balance: Perfect (5) found");
+                    Win.Click(look.QueueAgain);
+                    lastLook = null;
+                    nextAct = DateTime.Now.AddMilliseconds(AfterClickMs);
+                    lookUntil = nextAct.AddMilliseconds(LookForMs);
+                    return false;
+                }
+                if (sure && skipClicks > 0 && look.LabelScore < 0.5)
+                {
+                    Skipped();      // the popup is gone, so the click worked
+                    return false;
+                }
+
+                if (sure && look.Skill == SkillBalance.Perfect) acceptReason = "Queue Again didn't respond";
+                else if (sure && look.Skill == SkillBalance.NotPerfect) acceptReason = "Skill Balance isn't Perfect";
+                else if (DateTime.Now >= lookUntil) acceptReason = "couldn't see Skill Balance";
+                else return false;
+                SetStage(StFound, acceptReason + ", accepting…");
+                SavePopup(bmp);
+                return true;
+            }
+        }
+
+        void Skipped()
+        {
+            waitingForAccept = false;
+            acceptedThisLobby = true;   // done with this match
+            skippedAt = DateTime.Now;
+            Notify("Skipped a Perfect match", "Back in the queue.");
+            RefreshUi();
+        }
+
+        // Keeps the last popup that Skip Perfect let through, to check the reading if it seems wrong.
+        static void SavePopup(Bitmap bmp)
+        {
+            if (bmp == null) return;
+            try
+            {
+                Directory.CreateDirectory(Settings.Dir);
+                bmp.Save(Path.Combine(Settings.Dir, "last-popup.png"), ImageFormat.Png);
+            }
+            catch { }
         }
 
         // Checks GitHub once, when the app opens; the result shows in the pill by the title
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            SetPill("v" + Updater.Version + "  \u00B7  checking\u2026", false, false);
+            SetPill("v" + Program.Version + "  \u00B7  checking\u2026", false, false);
             var t = new Thread(() =>
             {
                 string[] found = null;
@@ -896,8 +1113,8 @@ namespace DotaAutoAccept
                 {
                     BeginInvoke((MethodInvoker)delegate
                     {
-                        if (failed) SetPill("v" + Updater.Version + "  \u00B7  couldn't check", false, false);
-                        else if (found == null) SetPill("v" + Updater.Version + "  \u2713", false, false);
+                        if (failed) SetPill("v" + Program.Version + "  \u00B7  couldn't check", false, false);
+                        else if (found == null) SetPill("v" + Program.Version + "  \u2713", false, false);
                         else
                         {
                             updateVersion = found[0];

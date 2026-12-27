@@ -2,7 +2,9 @@
 
 A small Windows tray app. When Dota 2 finds a match, it brings Dota to the front and presses **Enter** to accept it, so you can step away while you queue.
 
-It doesn't read the screen. It watches Dota's own console log, so it needs no calibration and works with any monitor setup, resolution or window mode.
+It watches Dota's own console log, so it needs no calibration and works with any monitor setup, resolution or window mode.
+
+If you have Dota Plus, it can also skip matches whose Skill Balance is "Perfect": see [Skip Perfect](#skip-perfect).
 
 <img src="assets/screenshot.png" width="426" alt="Dota Auto Accept window">
 
@@ -25,9 +27,10 @@ When a match pops, the bar glows green while the app brings Dota forward and acc
 | Control | What it does |
 |---|---|
 | **Green bar / switch** | Click it to turn auto-accept on or off (remembered between runs) |
+| *Skip Perfect* | Queues again instead of accepting when Skill Balance is "Perfect". Off at first |
 | *Start with Windows (in the tray)* | Starts the app hidden in the tray when you log in |
 | Closing the window | Hides it to the tray. Right-click the tray icon → **Quit** to exit |
-| Tray icon | Left-click to open; right-click for Open / Turn on/off / Quit |
+| Tray icon | Left-click to open; right-click for Open / Turn on/off / Skip Perfect on/off / Quit |
 
 The bar shows one status, with what the app is doing in brackets:
 
@@ -36,6 +39,8 @@ The bar shows one status, with what the app is doing in brackets:
 | Started (waiting for Dota 2) | Dota isn't running |
 | Queuing (watching Dota's log) | Dota is running; waiting for a match |
 | Match found (accepting…) | Pressing Enter in Dota; the bar glows |
+| Match found (checking Skill Balance…) | Skip Perfect is on: reading the popup first |
+| Skipping (Skill Balance: Perfect (5) found) | Clicking Queue Again, then back to Queuing |
 | Accepted (pressed Enter) | The accept went through |
 | In game (paused until it ends) | Nothing to do until the game is over |
 | Game ended (ready for the next queue) | Back to waiting |
@@ -44,7 +49,22 @@ The bottom-right shows whether Dota's log is being read. If it turns orange:
 - *"Add -condebug to Dota's launch options"*: Dota isn't writing its log. Add it and restart Dota.
 - *"Dota 2 not found"*: Dota isn't installed in a Steam library the app can find.
 
-**Updates:** the version tag next to the title shows your version, with a ✓ when it's up to date. When a newer version is out, the tag turns gold and says *"Update to vX.Y.Z"*. Click it and the app updates itself and restarts. It never updates without asking.
+**Updates:** the version tag next to the title shows your version, with a ✓ when it's up to date. When a newer version is out, the tag turns gold and says *"Update to v…"*. Click it and the app updates itself and restarts. It never updates without asking.
+
+## Skip Perfect
+
+With Dota Plus, the match popup shows a **Skill Balance** row. When this box is ticked, the app reads that row before accepting:
+
+| Skill Balance | What the app does |
+|---|---|
+| Perfect | Clicks **Queue Again** (no penalty) and waits for the next match |
+| Anything else | Accepts |
+| Not shown (no Dota Plus), or it can't be read after 3 s | Accepts |
+
+- Only the Skill Balance row counts, not the "Predicted match quality" above it.
+- It finds the row at any resolution and screen shape. Dota must be in **English**, and in **borderless or windowed** mode: exclusive fullscreen can block screen reading, and then every match is accepted.
+- The last popup it checked and accepted is saved as `%APPDATA%\DotaAutoAccept\last-popup.png`. If it got one wrong, that picture shows what it saw. It stays on your computer.
+- When the box is not ticked, the app never looks at the screen.
 
 ## How it works
 
@@ -91,12 +111,13 @@ Open Notepad, then append the lines from the table above to `fake.log`. When the
 
 | Path | Contents |
 |---|---|
-| `src/DotaAutoAccept.cs` | The whole app: log reader, window focus + key press, the window, tray icon |
+| `src/DotaAutoAccept.cs` | The app: log reader, window focus + key press and click, the window, tray icon |
+| `src/PopupReader.cs` | Skip Perfect: reads the Skill Balance row and finds Queue Again |
 | `build.ps1` | Build script |
 | `tools/make-icon.ps1` | Draws the app icon: the Dota 2 logo with a green check-mark badge |
-| `assets/` | `app.ico`, the cut-out Dota 2 logo it's drawn from, and the README screenshot |
+| `assets/` | `app.ico`, the cut-out Dota 2 logo it's drawn from, the README screenshot, and the two pieces of the popup that Skip Perfect looks for |
 
-Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Windows* uses the `HKCU\…\CurrentVersion\Run` registry key. The app keeps no other data.
+Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Windows* uses the `HKCU\…\CurrentVersion\Run` registry key. The app keeps no other data, apart from `last-popup.png` when Skip Perfect is on.
 
 ## Credits
 
@@ -105,4 +126,4 @@ Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Wind
 
 ## Disclaimer
 
-A personal hobby project, not affiliated with or endorsed by Valve. The Dota 2 logo in the icon is a trademark of Valve Corporation. It only reads a log file Dota writes on purpose and presses one key. It doesn't touch game memory or network traffic. Use it at your own discretion.
+A personal hobby project, not affiliated with or endorsed by Valve. The Dota 2 logo in the icon is a trademark of Valve Corporation. It reads a log file Dota writes on purpose and presses one key; with Skip Perfect on, it also looks at the match popup and clicks one button. It doesn't touch game memory or Dota's network traffic. Use it at your own discretion.

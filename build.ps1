@@ -9,6 +9,8 @@ New-Item -ItemType Directory -Force $bin | Out-Null
 & $csc /nologo /target:winexe /optimize+ /platform:anycpu `
     "/win32icon:$ico" "/out:$(Join-Path $bin 'DotaAutoAccept.exe')" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    (Join-Path $root 'src\DotaAutoAccept.cs')
+    "/resource:$(Join-Path $root 'assets\skill-perfect.png'),skill-perfect.png" `
+    "/resource:$(Join-Path $root 'assets\queue-again.png'),queue-again.png" `
+    (Join-Path $root 'src\DotaAutoAccept.cs') (Join-Path $root 'src\PopupReader.cs')
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Output "Built $(Join-Path $bin 'DotaAutoAccept.exe')"
