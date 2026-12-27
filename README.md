@@ -77,7 +77,7 @@ Versions with a letter, such as 1.2a.1, record each match whose Skill Balance is
 
 ## How it works
 
-Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam and checks it for new lines every 5 s, or 5 times a second while a match waits to be accepted.
+Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam and checks it for new lines every 5 s, or every second while a match waits to be accepted. While Dota is closed it leaves the log alone and only looks every 10 s whether Dota has started.
 
 | Log line | Meaning | What the app does |
 |---|---|---|

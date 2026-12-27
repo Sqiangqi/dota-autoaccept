@@ -2,7 +2,7 @@
 // Perfect, records what Dota's log said and what the app did, so a glitch can be traced afterwards.
 // Lines are held in memory from the pop on. The first Perfect look writes them to a text file, with
 // pictures of the popup, in %APPDATA%\DotaAutoAccept\matches; any other match leaves nothing.
-// Nothing leaves the PC.
+// Nothing leaves the PC. With Skip Perfect off, it does nothing and keeps nothing in memory.
 //
 // Files are written on a separate thread and every error is ignored, so recording can't hold up
 // or break accepting. All methods are called from the window's thread.
@@ -32,12 +32,23 @@ namespace DotaAutoAccept
         static string file;             // path without extension; null while no match is followed
         static List<string> held;       // the match's lines until it is read as Perfect, then null
         static int dotaLines;
+        static bool on;
         static DateTime? stopAt;        // set once the match has an outcome
+
+        // On with Skip Perfect; turning it off forgets what was held
+        public static void Use(bool skipPerfect)
+        {
+            on = Enabled && skipPerfect;
+            if (on) return;
+            before.Clear();
+            file = null;
+            held = null;
+        }
 
         // A match popped: starts holding its lines, with the ones before it
         public static void Start()
         {
-            if (!Enabled) return;
+            if (!on) return;
             file = Path.Combine(Dir, DateTime.Now.ToString("yyyy-MM-dd_HHmm-ss"));
             held = new List<string>(before);
             dotaLines = before.Count;
@@ -60,7 +71,7 @@ namespace DotaAutoAccept
         // Every line of Dota's log goes through here
         public static void Dota(string line)
         {
-            if (!Enabled) return;
+            if (!on) return;
             string text = Format("DOTA", line);
             before.Enqueue(text);
             if (before.Count > LinesBefore) before.Dequeue();
@@ -104,10 +115,15 @@ namespace DotaAutoAccept
             if (held != null) { if (!waitingForAccept) { file = null; held = null; } }
             else if (stopAt == null) { if (!waitingForAccept) stopAt = DateTime.Now.AddSeconds(SecondsAfter); }
             else if (DateTime.Now >= stopAt.Value)
-            {
-                App("end of recording");
-                file = null;
-            }
+                End("end of recording");
+        }
+
+        // Drops the match, or closes its file if it was read as Perfect
+        public static void End(string why)
+        {
+            if (held == null) App(why);
+            file = null;
+            held = null;
         }
 
         // Before the app quits: gives the last lines a moment to be written

@@ -86,10 +86,33 @@ namespace DotaAutoAccept
             anim.Tick += delegate { Step(); };
         }
 
-        // Runs the shine/glow animation only while the window can be seen
-        public void Animate(bool on)
+        // The shine/glow animation runs while the window is active and Dota is open. Otherwise it only
+        // runs for a moment after a change, so fades finish; hidden or minimised, not at all.
+        bool seen, active;
+        DateTime runUntil;
+        string shown = "";
+
+        public void Animate(bool seen, bool active)
         {
-            if (on) anim.Start(); else anim.Stop();
+            if (seen == this.seen && active == this.active) return;
+            this.seen = seen;
+            this.active = active;
+            Run();
+        }
+
+        // Call after setting what to show
+        public void Changed()
+        {
+            string now = string.Join("|", On, SkipPerfect, Found, Calm, StartWithWindows, LogWarn, LogLive, Status, Note, Time, LogText, Pill, PillAccent);
+            if (now == shown) return;
+            shown = now;
+            Run();
+        }
+
+        void Run()
+        {
+            runUntil = DateTime.Now.AddSeconds(2);
+            if (seen) anim.Start(); else anim.Stop();
         }
 
         public void SetStatus(string status, string note)
@@ -112,10 +135,12 @@ namespace DotaAutoAccept
         void Step()
         {
             clock += 0.033f;
-            shine += 0.01f; if (shine > 1.6f) shine = -0.3f;
+            shine += 0.01f; if (shine > 1.6f || !active) shine = -0.3f;    // no shine left standing on the letters
             knob = Approach(knob, On ? 1f : 0f, 0.2f);
             level = Approach(level, Found ? 1f : 0f, Found ? 0.033f / 0.35f : 0.033f / 1.6f);
             textAlpha = Math.Min(1f, textAlpha + 0.11f);
+            if (!active && DateTime.Now >= runUntil && knob == (On ? 1f : 0f) && level == (Found ? 1f : 0f) && textAlpha == 1f)
+                anim.Stop();
             if (Visible) Invalidate();
         }
 
@@ -520,6 +545,9 @@ namespace DotaAutoAccept
 
         public LogTail(string path) { Path = path; }
 
+        // The next read skips what is already there, as the first one does
+        public void SkipToEnd() { pos = -1; partial = ""; }
+
         // Returns lines written since the last call. The first call skips what is already there.
         public List<string> ReadNew()
         {
@@ -551,7 +579,7 @@ namespace DotaAutoAccept
                     partial = parts[parts.Length - 1];
                 }
             }
-            catch (Exception ex) { MatchLog.Error("reading Dota's log", ex); }
+            catch { }
             return lines;
         }
     }
@@ -764,11 +792,14 @@ namespace DotaAutoAccept
     {
         static readonly Color Bg = Color.FromArgb(13, 14, 15);
 
+        const int ClosedMs = 10000;         // time between looks for Dota while it is closed
         const int IdleMs = 5000;            // time between reads of Dota's log when no match is waiting
+        const int WaitingMs = 1000;         // the same while one is waiting, or sooner if a try is due
+        const int FirstTryMs = 500;         // when 1.1.3 made its first try, checking every 250 ms
         const int FirstPressDelayMs = 350;
         const int RetryEveryMs = 1500;
         const int MaxPresses = 6;
-        const int LookEveryMs = 150;        // Skip Perfect: time between looks at the popup
+        const int LookEveryMs = 1000;       // Skip Perfect: time between looks at the popup
         const int LookForMs = 3000;         // no Skill Balance row by then: accept
         const int AfterClickMs = 1000;
         const int MaxSkipClicks = 3;
@@ -781,22 +812,24 @@ namespace DotaAutoAccept
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         readonly NotifyIcon trayIcon = new NotifyIcon();
         readonly EventWaitHandle showSignal;
-        bool startHidden, quitting;
+        bool startHidden, quitting, active;
+        bool dotaOpen;              // its process exists; while it doesn't, the log is left alone
 
         // match state
         bool waitingForAccept;      // accept window is open and we haven't accepted yet
         bool acceptedThisLobby;
-        DateTime nextAct;
+        DateTime foundAt, lastPress;
         int presses;
         string updateVersion, updateUrl;
 
         // Skip Perfect, for the current match
         bool looking;               // still deciding between Accept and Queue Again
-        DateTime lookUntil;
+        DateTime nextLook, lookUntil;
         PopupReading lastLook;      // two looks in a row have to agree
         int skipClicks;
         string acceptReason;        // why it accepted although Skip Perfect is on
         DateTime? skippedAt;
+        int loggedPresses;          // match log: tries already in it
         DateTime? pictureAt;        // match log: when to take the picture after a Queue Again click
         DateTime lastHealthCheck = DateTime.MinValue;
 
@@ -810,6 +843,7 @@ namespace DotaAutoAccept
         {
             targetProcess = target;
             startHidden = tray;
+            MatchLog.Use(settings.SkipPerfect);
             tail = new LogTail(logOverride ?? DotaPaths.FindConsoleLog());
 
             Text = Program.AppName;
@@ -847,10 +881,11 @@ namespace DotaAutoAccept
             t.IsBackground = true;
             t.Start();
 
-            timer.Interval = IdleMs;
+            dotaOpen = DotaRuns();
+            timer.Interval = dotaOpen ? IdleMs : ClosedMs;
             timer.Tick += delegate { Tick(); };
             timer.Start();
-            tail.ReadNew(); // skip old lines
+            if (dotaOpen) tail.ReadNew(); // skip old lines
             SetStage(StStarted, "waiting for Dota 2");
             RefreshUi();
         }
@@ -871,6 +906,7 @@ namespace DotaAutoAccept
             {
                 try { Settings.StartWithWindows = !Settings.StartWithWindows; } catch { }
                 view.StartWithWindows = Settings.StartWithWindows;
+                view.Changed();
             };
             Controls.Add(view);
         }
@@ -887,6 +923,15 @@ namespace DotaAutoAccept
         {
             settings.SkipPerfect = !settings.SkipPerfect;
             settings.Save();
+            MatchLog.Use(settings.SkipPerfect);
+            if (!settings.SkipPerfect)
+            {
+                // Leave nothing behind that only Skip Perfect's code would clear
+                looking = false;
+                if (skippedAt != null) acceptedThisLobby = false;
+                skippedAt = null;
+                if (stage == StSkipping) SetStage(waitingForAccept ? StFound : StQueuing, waitingForAccept ? "accepting…" : "skipped a Perfect match");
+            }
             RefreshUi();
         }
 
@@ -913,10 +958,11 @@ namespace DotaAutoAccept
             trayIcon.Text = Program.AppName + (settings.Enabled ? " (on)" : " (off)");
 
             view.LogWarn = tail.Path == null || NeedsCondebugWarning();
-            view.LogLive = !view.LogWarn && File.Exists(tail.Path);
+            view.LogLive = dotaOpen && !view.LogWarn && File.Exists(tail.Path);
             view.LogText = tail.Path == null ? "Dota 2 not found"
                          : view.LogWarn ? "Add -condebug to Dota's launch options"
                          : view.LogLive ? "Reading Dota log" : "Waiting for Dota's log";
+            view.Changed();
         }
 
         // Dota has been open a while but the log hasn't been touched since it started.
@@ -935,18 +981,45 @@ namespace DotaAutoAccept
             return false;
         }
 
+        bool DotaRuns()
+        {
+            var list = Process.GetProcessesByName(targetProcess);
+            foreach (var p in list) p.Dispose();
+            return list.Length > 0;
+        }
+
+        // Follows Dota opening and closing. False while it is closed: then this look is all the app does.
+        bool DotaOpen()
+        {
+            bool runs = DotaRuns();
+            if (runs == dotaOpen) return runs;
+            dotaOpen = runs;
+            if (runs) tail.SkipToEnd();
+            else
+            {
+                foreach (var line in tail.ReadNew()) if (settings.SkipPerfect) SkipLine(line); else HandleLine(line);
+                waitingForAccept = looking = false;
+                pictureAt = null;
+                MatchLog.End("Dota closed");
+                SetStage(StStarted, "waiting for Dota 2");
+                RefreshUi();
+            }
+            SyncAnimation();
+            return runs;
+        }
+
         void Tick()
         {
-            foreach (var line in tail.ReadNew())
-            {
-                MatchLog.Dota(line);
-                HandleLine(line);
-            }
-            if (pictureAt != null && DateTime.Now >= pictureAt.Value) PictureAfterClick();
+            if (!DotaOpen()) { timer.Interval = ClosedMs; return; }
+            foreach (var line in tail.ReadNew()) if (settings.SkipPerfect) SkipLine(line); else HandleLine(line);
+            if (settings.SkipPerfect) SkipTick();
 
-            if (waitingForAccept && settings.Enabled)
+            if (waitingForAccept && settings.Enabled && !(settings.SkipPerfect && SkipDeciding()))
             {
-                if (DateTime.Now >= nextAct)
+                var now = DateTime.Now;
+                bool due = presses == 0 ? (now - foundAt).TotalMilliseconds >= FirstPressDelayMs
+                                        : (now - lastPress).TotalMilliseconds >= RetryEveryMs;
+                if (due)
                 {
                     if (presses >= MaxPresses)
                     {
@@ -956,16 +1029,10 @@ namespace DotaAutoAccept
                     }
                     else
                     {
-                        Act();
+                        Press();
                     }
                     RefreshUi();
                 }
-            }
-
-            if (stage == StSkipping && !waitingForAccept && (DateTime.Now - stageAt).TotalMilliseconds >= ShowSkippingMs)
-            {
-                SetStage(StQueuing, "skipped a Perfect match");
-                RefreshUi();
             }
 
             if ((DateTime.Now - lastHealthCheck).TotalSeconds >= 3)
@@ -973,10 +1040,17 @@ namespace DotaAutoAccept
                 lastHealthCheck = DateTime.Now;
                 RefreshUi();
             }
-            MatchLog.Tick(waitingForAccept && settings.Enabled);
-            // While a match waits for accept, check often so pressing stops as soon as the log
-            // confirms it. Otherwise 5 s is plenty: the accept window stays open much longer.
-            timer.Interval = waitingForAccept || stage == StSkipping ? 200 : IdleMs;
+            timer.Interval = NextTickMs();
+        }
+
+        // 5 s is plenty: the accept window stays open much longer. While a match waits, wake up for the
+        // next try, or after 1 s; every tick reads the log first, so an accept in it stops the pressing.
+        int NextTickMs()
+        {
+            if (!waitingForAccept) return stage == StSkipping ? WaitingMs : IdleMs;
+            DateTime next = settings.SkipPerfect && looking ? nextLook
+                          : presses == 0 ? foundAt.AddMilliseconds(FirstTryMs) : lastPress.AddMilliseconds(RetryEveryMs);
+            return (int)Math.Max(10, Math.Min(WaitingMs, Math.Ceiling((next - DateTime.Now).TotalMilliseconds)));
         }
 
         void HandleLine(string line)
@@ -985,7 +1059,6 @@ namespace DotaAutoAccept
                 line.Contains("CGCSOCacheUnsubscribedJob(owner=<Lobby:"))
             {
                 // A new match lobby, or the last one fell apart: start fresh.
-                if (waitingForAccept) MatchLog.App("ended by: " + line);
                 if (line.Contains("Unsubscribed"))
                 {
                     if (stage == StInGame) SetStage(StEnded, "ready for the next queue");
@@ -993,46 +1066,24 @@ namespace DotaAutoAccept
                 }
                 waitingForAccept = false;
                 acceptedThisLobby = false;
-                skippedAt = null;
                 RefreshUi();
             }
             else if (line.Contains("k_EMsgGCReadyUpStatus"))
             {
-                // Normally a lobby line comes between two matches. After a skip, don't count on it:
-                // missing the next match would be worse.
-                if (skippedAt != null && (DateTime.Now - skippedAt.Value).TotalMilliseconds > NewMatchAfterSkipMs)
-                {
-                    skippedAt = null;
-                    acceptedThisLobby = false;
-                }
                 if (!acceptedThisLobby && !waitingForAccept && settings.Enabled)
                 {
-                    MatchLog.Start();
-                    MatchLog.App("match popped; app " + Program.Version + ", Skip Perfect " + (settings.SkipPerfect ? "on" : "off"));
                     waitingForAccept = true;
-                    nextAct = DateTime.Now.AddMilliseconds(FirstPressDelayMs);
+                    foundAt = DateTime.Now;
                     presses = 0;
-                    looking = true;
-                    lookUntil = DateTime.MinValue;
-                    lastLook = null;
-                    skipClicks = 0;
-                    acceptReason = null;
-                    SetStage(StFound, settings.SkipPerfect ? "checking Skill Balance…" : "accepting…");
+                    SetStage(StFound, "accepting…");
                     RefreshUi();
                 }
             }
             else if (line.Contains("k_EMsgGCReadyUp)") && line.Contains("Send msg"))
             {
-                if (waitingForAccept) MatchLog.App("ended by: " + line);
-                // Declining may be logged as the same message, so after a Queue Again click it's a skip.
-                if (waitingForAccept && looking && skipClicks > 0)
-                {
-                    Skipped();
-                    return;
-                }
                 if (!acceptedThisLobby)
                 {
-                    SetStage(StAccepted, !waitingForAccept || presses == 0 ? "by you" : acceptReason ?? "pressed Enter");
+                    SetStage(StAccepted, waitingForAccept ? "pressed Enter" : "by you");
                     if (waitingForAccept) Notify("Match accepted", "Good luck, have fun.");
                 }
                 acceptedThisLobby = true;
@@ -1041,18 +1092,104 @@ namespace DotaAutoAccept
             }
             else if (line.Contains("LOBBY STATE RUN"))
             {
-                if (waitingForAccept) MatchLog.App("ended by: " + line);
                 waitingForAccept = false;
                 SetStage(StInGame, "paused until it ends");
                 RefreshUi();
             }
         }
 
-        // Brings Dota forward, then accepts, or looks at the popup first when Skip Perfect is on.
-        void Act()
+        void Press()
         {
+            presses++;
+            lastPress = DateTime.Now;
             IntPtr h = Win.FindWindow(targetProcess);
-            bool first = looking && lookUntil == DateTime.MinValue;
+            if (h == IntPtr.Zero) return;
+            if (!Win.BringToFront(h))
+            {
+                Win.FlashWindow(h, true);
+                return;
+            }
+            Win.PressEnter();
+        }
+
+        // ---- Skip Perfect: only called while it is on. The code above is the plain auto accept.
+
+        // Handles a log line, then follows what the plain code made of it
+        void SkipLine(string line)
+        {
+            LogTries();
+            MatchLog.Dota(line);
+            bool was = waitingForAccept;
+            bool lobby = line.Contains("SubscribedJob(owner=<Lobby:") || line.Contains("UnsubscribedJob(owner=<Lobby:");
+            bool accept = line.Contains("k_EMsgGCReadyUp)") && line.Contains("Send msg");
+
+            // Declining may be logged as the same message, so after a Queue Again click it's a skip.
+            if (was && looking && skipClicks > 0 && accept)
+            {
+                MatchLog.App("ended by: " + line);
+                Skipped();
+                return;
+            }
+            // Normally a lobby line comes between two matches. After a skip, don't count on it:
+            // missing the next match would be worse.
+            if (skippedAt != null && (lobby || (DateTime.Now - skippedAt.Value).TotalMilliseconds > NewMatchAfterSkipMs))
+            {
+                skippedAt = null;
+                acceptedThisLobby = false;
+            }
+
+            HandleLine(line);
+
+            if (!was && waitingForAccept)
+            {
+                looking = true;
+                nextLook = DateTime.Now.AddMilliseconds(LookEveryMs);
+                lookUntil = DateTime.MinValue;
+                lastLook = null;
+                skipClicks = loggedPresses = 0;
+                acceptReason = null;
+                MatchLog.Start();
+                MatchLog.App("match popped; app " + Program.Version);
+                SetStage(StFound, "checking Skill Balance…");
+                RefreshUi();
+            }
+            else if (was && !waitingForAccept)
+            {
+                looking = false;
+                MatchLog.App("ended by: " + line);
+                if (stage == StAccepted) SetStage(StAccepted, presses == 0 ? "by you" : acceptReason ?? "pressed Enter");
+                RefreshUi();
+            }
+        }
+
+        // Things that happen a while after a match
+        void SkipTick()
+        {
+            LogTries();
+            if (pictureAt != null && DateTime.Now >= pictureAt.Value) PictureAfterClick();
+            if (stage == StSkipping && !waitingForAccept && (DateTime.Now - stageAt).TotalMilliseconds >= ShowSkippingMs)
+            {
+                SetStage(StQueuing, "skipped a Perfect match");
+                RefreshUi();
+            }
+            MatchLog.Tick(waitingForAccept && settings.Enabled);
+        }
+
+        void LogTries()
+        {
+            if (presses == loggedPresses) return;
+            loggedPresses = presses;
+            if (presses > 0) MatchLog.App("try " + presses + " of " + MaxPresses + " to accept, at " + lastPress.ToString("HH:mm:ss.fff"));
+        }
+
+        // True while the popup is being read or skipped. False: the plain code accepts (or gives up).
+        bool SkipDeciding()
+        {
+            if (!looking || presses >= MaxPresses) return false;
+            if (DateTime.Now < nextLook) return true;
+
+            IntPtr h = Win.FindWindow(targetProcess);
+            bool first = lookUntil == DateTime.MinValue;
             bool inFront = h != IntPtr.Zero && Win.GetForegroundWindow() == h;
             bool ok = h != IntPtr.Zero && Win.BringToFront(h);
             if (first || !inFront)
@@ -1060,24 +1197,22 @@ namespace DotaAutoAccept
                     : "Dota's window " + Win.Describe(h) + ", " + (inFront ? "already in front" : ok ? "brought to the front" : "could NOT be brought to the front"));
             if (!ok)
             {
-                presses++;
-                nextAct = DateTime.Now.AddMilliseconds(RetryEveryMs);
+                presses++;          // counts as a try, so it gives up after as many
+                lastPress = DateTime.Now;
+                nextLook = lastPress.AddMilliseconds(RetryEveryMs);
                 if (h != IntPtr.Zero) Win.FlashWindow(h, true);
-                return;
+                return true;
             }
-            if (looking && settings.SkipPerfect && !LookAndDecide(h)) return;
-            looking = false;
-            presses++;
-            Win.PressEnter();
-            MatchLog.App("pressed Enter, " + presses + " of " + MaxPresses);
-            nextAct = DateTime.Now.AddMilliseconds(RetryEveryMs);
+            if (LookAndDecide(h)) looking = false;
+            RefreshUi();
+            return looking || !waitingForAccept;
         }
 
         // Reads the popup once. True: accept the match. False: not sure yet, or Queue Again was clicked.
         bool LookAndDecide(IntPtr h)
         {
             if (lookUntil == DateTime.MinValue) lookUntil = DateTime.Now.AddMilliseconds(LookForMs);
-            nextAct = DateTime.Now.AddMilliseconds(LookEveryMs);
+            nextLook = DateTime.Now.AddMilliseconds(LookEveryMs);
 
             Point origin;
             using (var bmp = Win.CaptureMiddle(h, out origin))
@@ -1105,8 +1240,8 @@ namespace DotaAutoAccept
                         ", " + skipClicks + " of " + MaxSkipClicks);
                     if (MatchLog.Enabled) pictureAt = DateTime.Now.AddMilliseconds(AfterClickMs);
                     lastLook = null;
-                    nextAct = DateTime.Now.AddMilliseconds(AfterClickMs);
-                    lookUntil = nextAct.AddMilliseconds(LookForMs);
+                    nextLook = DateTime.Now.AddMilliseconds(AfterClickMs);
+                    lookUntil = nextLook.AddMilliseconds(LookForMs);
                     return false;
                 }
                 if (sure && skipClicks > 0 && look.LabelScore < 0.5)
@@ -1131,6 +1266,7 @@ namespace DotaAutoAccept
         void Skipped()
         {
             waitingForAccept = false;
+            looking = false;
             acceptedThisLobby = true;   // done with this match
             skippedAt = DateTime.Now;
             Notify("Skipped a Perfect match", "Back in the queue.");
@@ -1208,7 +1344,7 @@ namespace DotaAutoAccept
             view.Pill = text;
             view.PillAccent = accent;
             view.PillClickable = clickable;
-            view.Invalidate();
+            view.Changed();
         }
 
         // Pill clicked: download the new exe, swap it in, restart
@@ -1246,9 +1382,23 @@ namespace DotaAutoAccept
             SyncAnimation();
         }
 
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            active = true;
+            SyncAnimation();
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            active = false;
+            SyncAnimation();
+        }
+
         void SyncAnimation()
         {
-            if (view != null) view.Animate(Visible && WindowState != FormWindowState.Minimized);
+            if (view != null) view.Animate(Visible && WindowState != FormWindowState.Minimized, active && dotaOpen);
         }
 
         void Notify(string title, string text)
