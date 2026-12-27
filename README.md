@@ -70,14 +70,14 @@ With Dota Plus, the match popup shows a **Skill Balance** row. When this box is 
 
 Versions with a letter, such as 1.2a.1, record each match whose Skill Balance is read as Perfect, so a glitch can be traced. Other matches leave no file. Right-click the tray icon → **Open match logs** to see them.
 
-- Each of these matches gets a text file with Dota's log lines from just before the popup until 30 s after the outcome, and what the app saw and did.
+- Each of these matches gets a text file with Dota's log lines from just before the popup until about 30 s after the outcome, and what the app saw and did. The times are when the app read each line, up to 5 s after Dota wrote it.
 - Next to it are pictures of the popup and of the screen after clicking Queue Again.
 - Dota's log can contain **player names and chat**. IP addresses are hidden. Look through a file before you share it.
 - Everything stays on your PC, in `%APPDATA%\DotaAutoAccept\matches`. Only the newest 30 matches are kept.
 
 ## How it works
 
-Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam and watches it for new lines.
+Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam and checks it for new lines every 5 s, or 5 times a second while a match waits to be accepted.
 
 | Log line | Meaning | What the app does |
 |---|---|---|

@@ -764,6 +764,7 @@ namespace DotaAutoAccept
     {
         static readonly Color Bg = Color.FromArgb(13, 14, 15);
 
+        const int IdleMs = 5000;            // time between reads of Dota's log when no match is waiting
         const int FirstPressDelayMs = 350;
         const int RetryEveryMs = 1500;
         const int MaxPresses = 6;
@@ -846,7 +847,7 @@ namespace DotaAutoAccept
             t.IsBackground = true;
             t.Start();
 
-            timer.Interval = 3000;
+            timer.Interval = IdleMs;
             timer.Tick += delegate { Tick(); };
             timer.Start();
             tail.ReadNew(); // skip old lines
@@ -974,8 +975,8 @@ namespace DotaAutoAccept
             }
             MatchLog.Tick(waitingForAccept && settings.Enabled);
             // While a match waits for accept, check often so pressing stops as soon as the log
-            // confirms it. With Dota open, 1 s notices a match in time; without it, 3 s is plenty.
-            timer.Interval = waitingForAccept || stage == StSkipping ? 200 : stage != StStarted ? 1000 : 3000;
+            // confirms it. Otherwise 5 s is plenty: the accept window stays open much longer.
+            timer.Interval = waitingForAccept || stage == StSkipping ? 200 : IdleMs;
         }
 
         void HandleLine(string line)
