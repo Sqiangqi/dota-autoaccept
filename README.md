@@ -18,7 +18,7 @@ It doesn't read the screen. It watches Dota's own console log, so it needs no ca
 2. **Get the app.** Download `DotaAutoAccept.exe` from the [Releases](../../releases) page, or build it yourself (see below).
 3. **Run it.** The green bar shows **AUTO ACCEPT ON** and what Dota is doing. Queue up as usual.
 
-When a match pops, the bar glows green while the app brings Dota forward and presses Enter. If you're away from the screen it also shows a tray notification.
+When a match pops, the bar glows green while the app brings Dota forward and accepts it. If you're away from the screen it also shows a tray notification.
 
 ## Using it
 
@@ -44,20 +44,20 @@ The bottom-right shows whether Dota's log is being read. If it turns orange:
 - *"Add -condebug to Dota's launch options"*: Dota isn't writing its log. Add it and restart Dota.
 - *"Dota 2 not found"*: Dota isn't installed in a Steam library the app can find.
 
+**Updates:** the version tag next to the title shows your version, with a ✓ when it's up to date. When a newer version is out, the tag turns gold and says *"Update to vX.Y.Z"*. Click it and the app updates itself and restarts. It never updates without asking.
+
 ## How it works
 
-Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam's registry key and `libraryfolders.vdf`, then reads new lines every 200 ms.
+Dota writes its console to `…\steamapps\common\dota 2 beta\game\dota\console.log` when started with `-condebug`. The app finds that file through Steam and watches it for new lines.
 
 | Log line | Meaning | What the app does |
 |---|---|---|
-| `Recv msg 7170 (k_EMsgGCReadyUpStatus)` | The accept window is open | Waits 0.35 s, brings Dota forward, presses Enter |
+| `Recv msg 7170 (k_EMsgGCReadyUpStatus)` | The accept window is open | Brings Dota forward and presses Enter |
 | `Send msg 7070 (k_EMsgGCReadyUp)` | You accepted | Stops pressing; logs the accept |
 | `CGCSOCache(Un)SubscribedJob(owner=<Lobby:…>)` | New lobby, or one was cancelled | Resets for the next match |
 | `LOBBY STATE RUN` | The game is starting | Logs it |
 
-If no accept shows up in the log, it tries again every 1.5 s, up to 6 times, then asks you to click Accept yourself.
-
-Windows usually stops background apps from taking focus. The app gets round this the standard way (a synthetic Alt tap plus `AttachThreadInput`). If Windows still refuses, it flashes Dota's taskbar button instead.
+If the accept doesn't go through after a few tries, it asks you to click Accept yourself.
 
 > **Note:** Valve can rename these log messages in a Dota update. If accepting stops working after a patch, open `console.log`, queue for a match and check which lines appear when the popup shows.
 

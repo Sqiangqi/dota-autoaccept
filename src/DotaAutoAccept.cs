@@ -15,6 +15,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -24,7 +25,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Dota Auto Accept")]
 [assembly: System.Reflection.AssemblyProduct("Dota Auto Accept")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.3.0")]
 [assembly: System.Reflection.AssemblyCompany("小象最牛逼")]
 [assembly: System.Reflection.AssemblyCopyright("作者 小象最牛逼")]
 
@@ -61,7 +62,10 @@ namespace DotaAutoAccept
         // What to show; set by MainForm, then call Invalidate
         public bool On, Found, Calm, StartWithWindows, LogWarn, LogLive;
         public string Status = "", Note = "", Time = "", LogText = "";
-        public event EventHandler ToggleClicked, StartupClicked;
+        public string Pill = "";        // version / update status by the title
+        public bool PillAccent, PillClickable;
+        public event EventHandler ToggleClicked, StartupClicked, PillClicked;
+        RectangleF pillRect;
 
         public Canvas(Image icon, string author, bool on)
         {
@@ -73,7 +77,12 @@ namespace DotaAutoAccept
             barOn = BarBitmap(true);
             barOff = BarBitmap(false);
             anim.Tick += delegate { Step(); };
-            anim.Start();
+        }
+
+        // Runs the shine/glow animation only while the window can be seen
+        public void Animate(bool on)
+        {
+            if (on) anim.Start(); else anim.Stop();
         }
 
         public void SetStatus(string status, string note)
@@ -111,7 +120,8 @@ namespace DotaAutoAccept
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            Cursor = Bar.Contains(e.Location) || StartupHit.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+            bool pill = PillClickable && pillRect.Contains(e.Location);
+            Cursor = pill || Bar.Contains(e.Location) || StartupHit.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -120,6 +130,7 @@ namespace DotaAutoAccept
             if (e.Button != MouseButtons.Left) return;
             if (Bar.Contains(e.Location)) { if (ToggleClicked != null) ToggleClicked(this, EventArgs.Empty); }
             else if (StartupHit.Contains(e.Location)) { if (StartupClicked != null) StartupClicked(this, EventArgs.Empty); }
+            else if (PillClickable && pillRect.Contains(e.Location)) { if (PillClicked != null) PillClicked(this, EventArgs.Empty); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -146,6 +157,7 @@ namespace DotaAutoAccept
 
             g.DrawImage(icon, 20, 16, 40, 40);
             using (var b = new SolidBrush(Text1)) g.DrawString(Program.AppName, fTitle, b, 68, 20);
+            DrawPill(g);
             DrawGold(g, 20, 66, 50);
 
             // The bar
@@ -269,6 +281,21 @@ namespace DotaAutoAccept
         }
 
         // Gold author box: sized to the text, glowing gold letters with a moving shine
+        // Small pill at the right of the title row: dim grey, or gold-outlined for an update
+        void DrawPill(Graphics g)
+        {
+            if (Pill == "") return;
+            var sz = g.MeasureString(Pill, fChip);
+            pillRect = new RectangleF(400 - sz.Width - 14, 26, sz.Width + 14, 21);
+            Color gold = Color.FromArgb(232, 184, 72);
+            using (var p = Round(pillRect, 10.5f))
+            {
+                using (var b = new SolidBrush(PillAccent ? Color.FromArgb(40, 32, 12) : Color.FromArgb(24, 25, 27))) g.FillPath(b, p);
+                using (var pen = new Pen(PillAccent ? Color.FromArgb(170, gold) : Color.FromArgb(52, 54, 56), 1f)) g.DrawPath(pen, p);
+            }
+            using (var b = new SolidBrush(PillAccent ? gold : Color.FromArgb(105, 108, 106))) g.DrawString(Pill, fChip, b, pillRect.X + 7, pillRect.Y + 2.5f);
+        }
+
         void DrawGold(Graphics g, float x, float y, float h)
         {
             const string label = "作者  ·  ";
@@ -331,6 +358,11 @@ namespace DotaAutoAccept
         {
             bool created;
             mutex = new Mutex(true, "DotaAutoAccept.SingleInstance", out created);
+            if (!created && Array.IndexOf(args, "--updated") >= 0)
+            {
+                // Just updated: wait for the old copy to quit.
+                try { created = mutex.WaitOne(10000); } catch (AbandonedMutexException) { created = true; }
+            }
             if (!created)
             {
                 // Already running: ask that copy to show its window.
@@ -347,6 +379,7 @@ namespace DotaAutoAccept
                 else if (args[i] == "--tray") tray = true;
             }
 
+            try { File.Delete(Application.ExecutablePath + ".old"); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm(logOverride, target, tray));
@@ -470,9 +503,11 @@ namespace DotaAutoAccept
         public List<string> ReadNew()
         {
             var lines = new List<string>();
-            if (Path == null || !File.Exists(Path)) return lines;
+            if (Path == null) return lines;
             try
             {
+                var info = new FileInfo(Path);
+                if (!info.Exists || info.Length == pos) return lines;
                 using (var fs = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
                     long len = fs.Length;
@@ -559,6 +594,53 @@ namespace DotaAutoAccept
     }
 
     // ---------------------------------------------------------------- window
+    // ---------------------------------------------------------------- updates from GitHub releases
+    static class Updater
+    {
+        const string Api = "https://api.github.com/repos/Sqiangqi/dota-autoaccept/releases/latest";
+
+        static WebClient Client()
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            var wc = new WebClient();
+            wc.Headers[HttpRequestHeader.UserAgent] = "DotaAutoAccept";
+            return wc;
+        }
+
+        public static string Version
+        {
+            get { var v = typeof(Updater).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
+        }
+
+        // The latest release's version and exe link if it is newer than this copy, else null.
+        // Throws if GitHub can't be reached.
+        public static string[] Newer()
+        {
+            string json;
+            using (var wc = Client()) json = wc.DownloadString(Api);
+            var tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+            var url = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+/DotaAutoAccept\\.exe)\"");
+            if (!tag.Success || !url.Success) throw new InvalidDataException();
+            if (new System.Version(tag.Groups[1].Value) <= new System.Version(Version)) return null;
+            return new[] { tag.Groups[1].Value, url.Groups[1].Value };
+        }
+
+        // Downloads the new exe, swaps it in and starts it. The caller then quits.
+        public static void Install(string url)
+        {
+            string exe = Application.ExecutablePath, fresh = exe + ".new", old = exe + ".old";
+            using (var wc = Client()) wc.DownloadFile(url, fresh);
+            var head = new byte[2];
+            using (var fs = File.OpenRead(fresh)) fs.Read(head, 0, 2);
+            if (head[0] != 'M' || head[1] != 'Z') { File.Delete(fresh); throw new InvalidDataException(); }
+            if (File.Exists(old)) File.Delete(old);
+            File.Move(exe, old);    // a running exe can be renamed, not overwritten
+            try { File.Move(fresh, exe); }
+            catch { File.Move(old, exe); throw; }
+            Process.Start(exe, "--updated");
+        }
+    }
+
     class MainForm : Form
     {
         static readonly Color Bg = Color.FromArgb(13, 14, 15);
@@ -580,6 +662,7 @@ namespace DotaAutoAccept
         bool acceptedThisLobby;
         DateTime foundAt, lastPress;
         int presses;
+        string updateVersion, updateUrl;
         DateTime lastHealthCheck = DateTime.MinValue;
 
         Canvas view;
@@ -627,7 +710,7 @@ namespace DotaAutoAccept
             t.IsBackground = true;
             t.Start();
 
-            timer.Interval = 200;
+            timer.Interval = 3000;
             timer.Tick += delegate { Tick(); };
             timer.Start();
             tail.ReadNew(); // skip old lines
@@ -645,6 +728,7 @@ namespace DotaAutoAccept
         {
             view = new Canvas(Icon.ToBitmap(), Program.Author, settings.Enabled) { Dock = DockStyle.Fill, StartWithWindows = Settings.StartWithWindows };
             view.ToggleClicked += delegate { SetEnabled(!settings.Enabled); };
+            view.PillClicked += delegate { InstallUpdate(); };
             view.StartupClicked += delegate
             {
                 try { Settings.StartWithWindows = !Settings.StartWithWindows; } catch { }
@@ -734,6 +818,9 @@ namespace DotaAutoAccept
                 lastHealthCheck = DateTime.Now;
                 RefreshUi();
             }
+            // Every 3 s is plenty; while a match waits for accept, check often so pressing stops
+            // as soon as the log confirms the accept.
+            timer.Interval = waitingForAccept ? 250 : 3000;
         }
 
         void HandleLine(string line)
@@ -793,6 +880,84 @@ namespace DotaAutoAccept
                 return;
             }
             Win.PressEnter();
+        }
+
+        // Checks GitHub once, when the app opens; the result shows in the pill by the title
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SetPill("v" + Updater.Version + "  \u00B7  checking\u2026", false, false);
+            var t = new Thread(() =>
+            {
+                string[] found = null;
+                bool failed = false;
+                try { found = Updater.Newer(); } catch { failed = true; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (failed) SetPill("v" + Updater.Version + "  \u00B7  couldn't check", false, false);
+                        else if (found == null) SetPill("v" + Updater.Version + "  \u2713", false, false);
+                        else
+                        {
+                            updateVersion = found[0];
+                            updateUrl = found[1];
+                            SetPill("Update to v" + updateVersion, true, true);
+                        }
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void SetPill(string text, bool accent, bool clickable)
+        {
+            view.Pill = text;
+            view.PillAccent = accent;
+            view.PillClickable = clickable;
+            view.Invalidate();
+        }
+
+        // Pill clicked: download the new exe, swap it in, restart
+        void InstallUpdate()
+        {
+            SetPill("Updating to v" + updateVersion + "\u2026", true, false);
+            string url = updateUrl;
+            var t = new Thread(() =>
+            {
+                bool ok = true;
+                try { Updater.Install(url); } catch { ok = false; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (ok) Quit();
+                        else SetPill("Update failed \u00B7 retry", true, true);
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            SyncAnimation();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            SyncAnimation();
+        }
+
+        void SyncAnimation()
+        {
+            if (view != null) view.Animate(Visible && WindowState != FormWindowState.Minimized);
         }
 
         void Notify(string title, string text)
