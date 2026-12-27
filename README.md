@@ -30,7 +30,7 @@ When a match pops, the bar glows green while the app brings Dota forward and acc
 | *Skip Perfect* | Queues again instead of accepting when Skill Balance is "Perfect". Off at first |
 | *Start with Windows (in the tray)* | Starts the app hidden in the tray when you log in |
 | Closing the window | Hides it to the tray. Right-click the tray icon → **Quit** to exit |
-| Tray icon | Left-click to open; right-click for Open / Turn on/off / Skip Perfect on/off / Quit |
+| Tray icon | Left-click to open; right-click for Open / Turn on/off / Skip Perfect on/off / Open match logs (test versions) / Quit |
 
 The bar shows one status, with what the app is doing in brackets:
 
@@ -65,6 +65,15 @@ With Dota Plus, the match popup shows a **Skill Balance** row. When this box is 
 - It finds the row at any resolution and screen shape. Dota must be in **English**, and in **borderless or windowed** mode: exclusive fullscreen can block screen reading, and then every match is accepted.
 - The last popup it checked and accepted is saved as `%APPDATA%\DotaAutoAccept\last-popup.png`. If it got one wrong, that picture shows what it saw. It stays on your computer.
 - When the box is not ticked, the app never looks at the screen.
+
+## Match logs (test versions only)
+
+Versions with a letter, such as 1.2a.1, record each match whose Skill Balance is read as Perfect, so a glitch can be traced. Other matches leave no file. Right-click the tray icon → **Open match logs** to see them.
+
+- Each of these matches gets a text file with Dota's log lines from just before the popup until 30 s after the outcome, and what the app saw and did.
+- Next to it are pictures of the popup and of the screen after clicking Queue Again.
+- Dota's log can contain **player names and chat**. IP addresses are hidden. Look through a file before you share it.
+- Everything stays on your PC, in `%APPDATA%\DotaAutoAccept\matches`. Only the newest 30 matches are kept.
 
 ## How it works
 
@@ -113,11 +122,12 @@ Open Notepad, then append the lines from the table above to `fake.log`. When the
 |---|---|
 | `src/DotaAutoAccept.cs` | The app: log reader, window focus + key press and click, the window, tray icon |
 | `src/PopupReader.cs` | Skip Perfect: reads the Skill Balance row and finds Queue Again |
+| `src/MatchLog.cs` | Match logs in test versions |
 | `build.ps1` | Build script |
 | `tools/make-icon.ps1` | Draws the app icon: the Dota 2 logo with a green check-mark badge |
 | `assets/` | `app.ico`, the cut-out Dota 2 logo it's drawn from, the README screenshot, and the two pieces of the popup that Skip Perfect looks for |
 
-Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Windows* uses the `HKCU\…\CurrentVersion\Run` registry key. The app keeps no other data, apart from `last-popup.png` when Skip Perfect is on.
+Settings are stored in `%APPDATA%\DotaAutoAccept\settings.ini`. *Start with Windows* uses the `HKCU\…\CurrentVersion\Run` registry key. The app keeps no other data, apart from `last-popup.png` when Skip Perfect is on and the match logs in test versions.
 
 ## Credits
 
