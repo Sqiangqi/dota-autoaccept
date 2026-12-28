@@ -7,6 +7,7 @@
 // If anything is in doubt the answer is Unreadable, and the caller accepts the match as usual.
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Reflection;
@@ -66,9 +67,12 @@ namespace DotaAutoAccept
         // Measured on the pictures in assets\, in their pixels ("units" below).
         const int TextLeft = 4, TextTop = 4, TextWidth = 276, TextHeight = 25;  // the row's text in skill-perfect.png
         const int ValueLeft = 156;                                              // where "Perfect (5)" starts in it
-        const double ButtonDx = 335, ButtonDy = 165;        // from the text's top left to queue-again.png's top left
+        const double ButtonDx = 335;                        // from the text's left to queue-again.png's left
+        // The same downwards. The button sits lower when the popup has rows for the party.
+        const int ButtonDyMin = 120, ButtonDyMax = 320;
 
-        const int TextBrightness = 120;     // the panel stays under 80, text is over 150
+        // The panel behind the text can be anything from dark to bright gold, so several limits are tried.
+        const int DarkestText = 100, BrightestText = 200;
         const double MinLabel = 0.75, MinValue = 0.85, MinButton = 0.75;
 
         static readonly GrayImage Row = Load("skill-perfect.png"), Button = Load("queue-again.png");
@@ -90,15 +94,16 @@ namespace DotaAutoAccept
             // This strip always falls inside the popup, and the centred Skill Balance row fits in it.
             int half = Math.Min(img.W / 2, (int)(img.H * 0.17)), x0 = img.W / 2 - half, x1 = img.W / 2 + half;
 
-            int y = 0;
-            while (y < img.H)
+            var tried = new List<Rectangle>();
+            for (int limit = DarkestText; limit <= BrightestText; limit += 10)
+            for (int y = 0; y < img.H; )
             {
                 int left = int.MaxValue, right = -1, top = y;
                 for (; y < img.H; y++)
                 {
                     bool any = false;
                     for (int x = x0; x < x1; x++)
-                        if (img[x, y] > TextBrightness)
+                        if (img[x, y] > limit)
                         {
                             any = true;
                             if (x < left) left = x;
@@ -110,8 +115,13 @@ namespace DotaAutoAccept
                 y++;
                 // One line of text: too small to read, or too short or tall for this row?
                 if (h < 8 || h > img.H / 15 || w < h * 7 || w > h * 20) continue;
+                // The same line as at an earlier limit?
+                if (tried.Exists(t => Math.Abs(t.X - left) <= 1 && Math.Abs(t.Y - top) <= 1 &&
+                                      Math.Abs(t.Width - w) <= 1 && Math.Abs(t.Height - h) <= 1)) continue;
+                tried.Add(new Rectangle(left, top, w, h));
 
                 var r = ReadLine(img, left, top, w, h);
+                if (r.Skill == SkillBalance.Perfect) return r;
                 if (r.LabelScore > best.LabelScore) best = r;
             }
             return best;
@@ -143,9 +153,13 @@ namespace DotaAutoAccept
             if (value.Score < MinValue || !sameLength) return r;
 
             // Only ever click a button that is really there.
-            double bs = value.Scale;
-            double bx = value.X + (TextLeft + ButtonDx) * bs, by = value.Y + (TextTop + ButtonDy) * bs;
-            var button = Fit(img, Button, 0, Button.W, bx, by, bs, 6, 1);
+            double bs = value.Scale, bx = value.X + (TextLeft + ButtonDx) * bs;
+            var button = new Spot { Score = -1 };
+            for (int dy = ButtonDyMin + 6; dy <= ButtonDyMax; dy += 12)
+                button = Better(button, Fit(img, Button, 0, Button.W, bx, value.Y + (TextTop + dy) * bs, bs, 6, 1));
+            for (int i = -3; i <= 3; i++)
+                button = Better(button, Fit(img, Button, 0, Button.W, button.X, button.Y, bs * (1 + i * 0.01), 1, 2));
+            bs = button.Scale;
             r.ButtonScore = button.Score;
             if (button.Score < MinButton) { r.Skill = SkillBalance.Unreadable; return r; }
             r.QueueAgain = new Point((int)(button.X + Button.W * bs / 2), (int)(button.Y + Button.H * bs / 2));

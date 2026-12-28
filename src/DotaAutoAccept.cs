@@ -1253,7 +1253,8 @@ namespace DotaAutoAccept
 
                 if (sure && look.Skill == SkillBalance.Perfect) acceptReason = "Queue Again didn't respond";
                 else if (sure && look.Skill == SkillBalance.NotPerfect) acceptReason = "Skill Balance isn't Perfect";
-                else if (DateTime.Now >= lookUntil) acceptReason = "couldn't see Skill Balance";
+                else if (DateTime.Now >= lookUntil)
+                    acceptReason = look.Skill == SkillBalance.Unreadable && look.ValueScore > 0 ? "couldn't find Queue Again" : "couldn't see Skill Balance";
                 else return false;
                 MatchLog.App("decision: accept, " + acceptReason);
                 MatchLog.Picture(bmp, "popup");
